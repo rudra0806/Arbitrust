@@ -91,17 +91,23 @@ def clean_text_full(text: str) -> str:
     return " ".join(cleaned.split()).strip().lower()
 
 
-def extract_candidate_answer(text: str):
+def extract_candidate_answer(text: str, prompt: str | None = None):
     # WHY: Failure Mode 3 showed open-ended answers (emails, numbered gift ideas)
     # falsely agreeing because extract_candidate_answer grabbed a meaningless trailing
     # number (e.g. list item '3') or sign-off word. Only trust short candidates within
     # ~15 words of an explicit concluding phrase; otherwise use full cleaned text.
+    # Additionally, if a trailing number matches an input number from the prompt, it is
+    # a restated input rather than the answer (e.g. "12 days from Wednesday is Monday");
+    # in that case, extract the answer-bearing words after it instead, unless the number
+    # is inside \boxed{}, follows "the answer is", or is the final token.
     if not text:
         return None
 
     cleaned = text.replace("**", "").replace("*", "").replace("`", "")
     cleaned = re.sub(r"\\[\(\)\[\]]", "", cleaned)
     cleaned = re.sub(r"\{,\}", ",", cleaned)
+
+    prompt_numbers = extract_numbers(prompt) if prompt else []
 
     # Check for candidate trailing number or short word first
     number_matches = list(re.finditer(r"-?\d[\d,]*(?:\.\d+)?", cleaned))
@@ -110,7 +116,53 @@ def extract_candidate_answer(text: str):
         cand = last_m.group(0).replace(",", "")
         start_idx = last_m.start()
         end_idx = last_m.end()
+
+        # Check if this number is a restated input number from the prompt
+        is_prompt_number = False
+        if prompt_numbers:
+            try:
+                cand_float = float(cand)
+                is_prompt_number = any(abs(cand_float - pn) < 1e-4 for pn in prompt_numbers)
+            except ValueError:
+                is_prompt_number = False
+
+        if is_prompt_number:
+            # Check exceptions: if the number is inside \boxed{}, follows "the answer is",
+            # or is the final token, keep it so a real answer that equals an input number still works.
+            is_boxed = bool(
+                re.search(r"\\?boxed\s*\{\s*" + re.escape(cand) + r"\s*\}", text, re.IGNORECASE)
+                or (re.search(r"\\?boxed\s*\{\s*$", cleaned[:start_idx], re.IGNORECASE) and re.match(r"\s*\}", cleaned[end_idx:]))
+            )
+            words_before_cand = cleaned[:start_idx].split()[-6:]
+            follows_answer_is = bool(
+                re.search(r"\b(?:the\s+)?(?:final\s+)?answer\s+is\b", " ".join(words_before_cand), re.IGNORECASE)
+            )
+            is_final_token = not bool(re.search(r"\w", cleaned[end_idx:]))
+
+            if not (is_boxed or follows_answer_is or is_final_token):
+                # Restated input number: capture any concluding phrase near the number, then
+                # use the answer-bearing words after it instead.
+                orig_words_before = cleaned[:start_idx].split()[-15:]
+                orig_words_after = cleaned[end_idx:].split()[:15]
+                orig_window = " ".join(orig_words_before) + " " + " ".join(orig_words_after)
+                orig_has_concluding = any(p.search(orig_window) for p in _CONCLUDING_PATTERNS)
+
+                after_text = cleaned[end_idx:]
+                word_matches = list(re.finditer(r"\b[A-Za-z]+\b", after_text))
+                short_matches = [m for m in word_matches if len(m.group(0)) <= 12]
+                if short_matches:
+                    last_word_m = short_matches[-1]
+                    cand = last_word_m.group(0).lower()
+                    start_idx = end_idx + last_word_m.start()
+                    end_idx = end_idx + last_word_m.end()
+                else:
+                    return clean_text_full(text)
+            else:
+                orig_has_concluding = False
+        else:
+            orig_has_concluding = False
     else:
+        orig_has_concluding = False
         word_matches = list(re.finditer(r"\b[A-Za-z]+\b", cleaned))
         short_matches = [m for m in word_matches if len(m.group(0)) <= 12]
         if short_matches:
@@ -130,7 +182,7 @@ def extract_candidate_answer(text: str):
     window_after = " ".join(words_after)
     window = window_before + " " + window_after
 
-    has_concluding = any(p.search(window) for p in _CONCLUDING_PATTERNS)
+    has_concluding = any(p.search(window) for p in _CONCLUDING_PATTERNS) or orig_has_concluding
     if has_concluding:
         return cand
 

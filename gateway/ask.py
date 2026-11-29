@@ -247,41 +247,87 @@ from gateway.answer_matching import (
     clean_text_full,
     extract_candidate_answer,
 )
+from gateway.request_log import (
+    log_request,
+    calculate_cost,
+    CALCULATOR_ASSUMED_TOKENS_IN,
+    CALCULATOR_ASSUMED_TOKENS_OUT,
+)
 
 
-def ask(prompt: str, verbose: bool = True):
+def ask(prompt: str, verbose: bool = True, log: bool = True):
+    t0 = time.perf_counter()
+
     # Calculator 1: Day-offset
     calculator_answer = try_day_offset_calculator(prompt)
     if calculator_answer is not None:
+        latency_s = time.perf_counter() - t0
         if verbose:
             print(f"  [CALCULATOR] Detected day-offset question, computed directly: {calculator_answer}", file=sys.stderr)
+        if log:
+            est_avoided = calculate_cost(CALCULATOR_ASSUMED_TOKENS_IN, CALCULATOR_ASSUMED_TOKENS_OUT)
+            log_request(
+                source="calculator",
+                latency_s=latency_s,
+                prompt=prompt,
+                samples_agreed=None,
+                api_cost_usd=0.0,
+                est_avoided_usd=est_avoided,
+            )
         return {"answer": calculator_answer, "source": "calculator", "samples_agreed": None}
 
     # Calculator 2: Ranking / comparison (Failure Mode 1)
     ranking_answer = try_ranking_calculator(prompt)
     if ranking_answer is not None:
+        latency_s = time.perf_counter() - t0
         if verbose:
             print(f"  [CALCULATOR] Detected ranking question, computed directly: {ranking_answer}", file=sys.stderr)
+        if log:
+            est_avoided = calculate_cost(CALCULATOR_ASSUMED_TOKENS_IN, CALCULATOR_ASSUMED_TOKENS_OUT)
+            log_request(
+                source="calculator",
+                latency_s=latency_s,
+                prompt=prompt,
+                samples_agreed=None,
+                api_cost_usd=0.0,
+                est_avoided_usd=est_avoided,
+            )
         return {"answer": ranking_answer, "source": "calculator", "samples_agreed": None}
 
     local = LocalModelSampled()
-    replies = []
+    local_responses = []
     for i in range(N_SAMPLES):
         if verbose:
             print(f"  Asking local model (try {i+1}/{N_SAMPLES})...", file=sys.stderr)
         r = local(prompt)
-        replies.append(r["text"])
+        local_responses.append(r)
+
+    replies = [r["text"] if isinstance(r, dict) else str(r) for r in local_responses]
 
     # WHY (Failure Mode 2): Discard ungrounded replies that hallucinate numbers not in the prompt
     grounded_replies = [r for r in replies if is_grounded(prompt, r)]
 
-    candidates = [extract_candidate_answer(r) for r in grounded_replies]
+    candidates = [extract_candidate_answer(r, prompt) for r in grounded_replies]
     candidates = [c for c in candidates if c is not None]
     agree = len(candidates) >= 2 and len(set(candidates)) == 1
 
     if agree:
+        latency_s = time.perf_counter() - t0
         if verbose:
             print(f"  [LOCAL] Grounded samples agreed. Using local answer, no API call.", file=sys.stderr)
+        if log:
+            first_r = local_responses[0] if local_responses and isinstance(local_responses[0], dict) else {}
+            tok_in = first_r.get("tokens_in", 0)
+            tok_out = first_r.get("tokens_out", 0)
+            est_avoided = calculate_cost(tok_in, tok_out)
+            log_request(
+                source="local",
+                latency_s=latency_s,
+                prompt=prompt,
+                samples_agreed=True,
+                api_cost_usd=0.0,
+                est_avoided_usd=est_avoided,
+            )
         return {"answer": grounded_replies[0], "source": "local", "samples_agreed": True}
     else:
         if verbose:
@@ -290,7 +336,31 @@ def ask(prompt: str, verbose: bool = True):
         try:
             r = api(prompt)
         except RuntimeError as exc:
+            latency_s = time.perf_counter() - t0
+            if log:
+                log_request(
+                    source="error",
+                    latency_s=latency_s,
+                    prompt=prompt,
+                    samples_agreed=False,
+                    api_cost_usd=0.0,
+                    est_avoided_usd=0.0,
+                )
             return {"answer": f"Couldn't reach the API model: {exc}", "source": "error", "samples_agreed": False}
+
+        latency_s = time.perf_counter() - t0
+        if log:
+            api_cost = r.get("est_cost_usd") if isinstance(r, dict) else None
+            if api_cost is None and isinstance(r, dict):
+                api_cost = calculate_cost(r.get("tokens_in", 0), r.get("tokens_out", 0))
+            log_request(
+                source="api",
+                latency_s=latency_s,
+                prompt=prompt,
+                samples_agreed=False,
+                api_cost_usd=float(api_cost or 0.0),
+                est_avoided_usd=0.0,
+            )
         return {"answer": r["text"], "source": "api", "samples_agreed": False}
 
 def main():

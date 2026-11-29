@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Arbiter</title>
+<title>Arbitrust</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -123,7 +123,7 @@
 <div class="wrap">
 
   <div class="masthead">
-    <h1>Arbiter</h1>
+    <h1>Arbitrust</h1>
     <div class="status-line mono">
       <span class="dot" id="statusDot"></span>
       <span id="statusLabel">checking&#8230;</span>
@@ -160,6 +160,27 @@
     <div class="meta" id="metaText"></div>
   </div>
 
+  <div class="panel" id="savingsPanel" style="display:none; margin-top: 20px; padding: 20px 24px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+      <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Savings</span>
+      <span class="mono" id="savingsReqCount" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px;">
+      <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;">
+        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 4px;">Without API</div>
+        <div class="mono" id="savingsPctWithoutApi" style="font-size: 1.15rem; font-weight: 600; color: var(--local-text);">--</div>
+      </div>
+      <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;">
+        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 4px;">Cost Avoided (est.)</div>
+        <div class="mono" id="savingsCostAvoided" style="font-size: 1.15rem; font-weight: 600; color: var(--accent);">$0.00 est.</div>
+      </div>
+      <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;">
+        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 4px;">API Spent (est.)</div>
+        <div class="mono" id="savingsCostSpent" style="font-size: 1.15rem; font-weight: 600; color: var(--api-text);">$0.00 est.</div>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <script>
@@ -190,10 +211,46 @@
     }
   }
   checkHealth();
+  updateSavings();
+
+  async function updateSavings() {
+    const panel = document.getElementById("savingsPanel");
+    try {
+      const resp = await fetch(SERVER_URL + "/stats");
+      if (!resp.ok) {
+        panel.style.display = "none";
+        return;
+      }
+      const data = await resp.json();
+      if (!data || data.total_requests === undefined) {
+        panel.style.display = "none";
+        return;
+      }
+      const n = data.total_requests;
+      document.getElementById("savingsReqCount").textContent =
+        n + " request" + (n === 1 ? "" : "s") + " handled";
+
+      const pct = data.pct_without_api !== undefined ? data.pct_without_api : 0;
+      const pctDisplay = pct > 1 ? pct : pct * 100;
+      document.getElementById("savingsPctWithoutApi").textContent = pctDisplay.toFixed(1) + "%";
+
+      const avoided = data.total_est_avoided_usd || 0;
+      document.getElementById("savingsCostAvoided").textContent =
+        "$" + avoided.toFixed(4) + " est.";
+
+      const spent = data.total_api_cost_usd || 0;
+      document.getElementById("savingsCostSpent").textContent =
+        "$" + spent.toFixed(4) + " est.";
+
+      panel.style.display = "block";
+    } catch {
+      panel.style.display = "none";
+    }
+  }
 
   // Restore the last answer on page load, so a refresh doesn't lose it.
   try {
-    const saved = localStorage.getItem("arbiter_last_result");
+    const saved = localStorage.getItem("arbitrust_last_result");
     if (saved) {
       lastResult = JSON.parse(saved);
       renderResult(lastResult);
@@ -258,13 +315,14 @@
       const data = await resp.json();
       lastResult = { prompt, ...data };
       renderResult(lastResult);
+      updateSavings();
       try {
-        localStorage.setItem("arbiter_last_result", JSON.stringify(lastResult));
+        localStorage.setItem("arbitrust_last_result", JSON.stringify(lastResult));
       } catch {
         // storage full or disabled; not critical, just skip persisting
       }
     } catch (err) {
-      showError("Couldn't reach the Arbiter server on port 8000. Is it running? (" + err.message + ")");
+      showError("Couldn't reach the Arbitrust server on port 8000. Is it running? (" + err.message + ")");
     } finally {
       setBtnLoading(false);
     }
@@ -278,7 +336,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "arbiter-answer.md";
+    a.download = "arbitrust-answer.md";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -304,7 +362,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "arbiter-answer.docx";
+      a.download = "arbitrust-answer.docx";
       document.body.appendChild(a);
       a.click();
       a.remove();

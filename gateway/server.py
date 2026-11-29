@@ -11,10 +11,11 @@ from io import BytesIO
 from fastapi.responses import Response
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from gateway.ask import ask
+from gateway.request_log import get_stats, get_history
 
-app = FastAPI(title="Arbiter")
+app = FastAPI(title="Arbitrust")
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,6 +28,7 @@ class AskRequest(BaseModel):
     prompt: str
 
 class AskResponse(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     answer: str
     source: str
     samples_agreed: bool | None
@@ -44,7 +46,7 @@ class DownloadRequest(BaseModel):
 @app.post("/download")
 def download_docx(req: DownloadRequest):
     doc = Document()
-    doc.add_heading("Arbiter — Answer", level=1)
+    doc.add_heading("Arbitrust — Answer", level=1)
     doc.add_heading("Question", level=2)
     doc.add_paragraph(req.prompt)
     doc.add_heading(f"Answer ({req.source})", level=2)
@@ -57,10 +59,19 @@ def download_docx(req: DownloadRequest):
     return Response(
         content=buf.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": "attachment; filename=arbiter-answer.docx"},
+        headers={"Content-Disposition": "attachment; filename=arbitrust-answer.docx"},
     )
     ...
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+@app.get("/stats")
+def stats(days: int | None = None):
+    return get_stats(days=days)
+
+@app.get("/history")
+def history(limit: int = 20):
+    limit = min(max(1, limit), 100)
+    return get_history(limit=limit)

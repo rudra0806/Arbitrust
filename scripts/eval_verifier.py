@@ -37,7 +37,7 @@ def main(split="dev", n_samples=2):
         if not lrec or not arec or not screc:
             continue
         n += 1
-        candidates = [extract_candidate_answer(r) for r in screc["replies"][:n_samples]]
+        candidates = [extract_candidate_answer(r, t["prompt"]) for r in screc["replies"][:n_samples]]
         candidates = [c for c in candidates if c is not None]
         agree = len(candidates) >= 2 and len(set(candidates)) == 1
 

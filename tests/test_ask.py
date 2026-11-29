@@ -116,46 +116,111 @@ class TestNumericGrounding:
 class TestCandidateExtractionAndAgreement:
     def test_numbered_list_does_not_extract_trailing_number(self):
         """A numbered list does not extract its own trailing index (e.g. '3')."""
+        prompt = "Give me three ideas for a birthday gift for a 10-year-old who likes dinosaurs."
         reply = "Here are 3 ideas:\n1. Dinosaur excavation kit\n2. T-rex action figure\n3. Prehistoric puzzle"
-        cand = extract_candidate_answer(reply)
+        cand = extract_candidate_answer(reply, prompt)
         assert cand != "3"
         # Should return full normalized text
         assert "dinosaur excavation kit" in cand
 
     def test_numbered_sequential_math_extracts_candidate(self):
         r"""Sequential numbered math steps ending in a concluding phrase extract the final answer."""
+        prompt = "A bank account starts at $50. A withdrawal of $80 is made, then a deposit of $25, then another withdrawal of $10. What is the final balance?"
         reply = (
             "1. Start with $50.\n"
             "2. Withdraw $80, balance -$30.\n"
             "3. Deposit $25, balance -$5.\n"
             r"4. Withdraw $10. Therefore \boxed{-15}."
         )
-        assert extract_candidate_answer(reply) == "-15"
+        assert extract_candidate_answer(reply, prompt) == "-15"
 
     def test_open_ended_email_does_not_extract_signoff_word(self):
         """An email without concluding phrase does not extract the sign-off word."""
+        prompt = "Write a short, friendly email asking a colleague to reschedule a meeting."
         reply = "Hi Mark,\nCould we reschedule our meeting to Friday afternoon?\nThanks,\nAlice"
-        cand = extract_candidate_answer(reply)
+        cand = extract_candidate_answer(reply, prompt)
         assert cand != "alice"
         assert cand != "thanks"
         assert "could we reschedule" in cand
 
     def test_verified_math_boxed_still_matches(self):
         r"""Mathematical answers with \boxed{...} extract the boxed candidate."""
+        prompt = "What is 40 + 4?"
         reply = r"After solving, we get \boxed{44}."
-        assert extract_candidate_answer(reply) == "44"
+        assert extract_candidate_answer(reply, prompt) == "44"
 
     def test_verified_math_equals_still_matches(self):
         """Mathematical answers with '=' extract the answer after equals."""
+        prompt = "What is 17 times 23?"
         reply = "17 * 23 = 391"
-        assert extract_candidate_answer(reply) == "391"
+        assert extract_candidate_answer(reply, prompt) == "391"
 
     def test_verified_math_concluding_phrases_match(self):
         """Explicit concluding phrases ('the answer is', 'therefore', etc.) extract the answer."""
-        assert extract_candidate_answer("Therefore, the answer is 44.") == "44"
-        assert extract_candidate_answer("The total is 391.") == "391"
-        assert extract_candidate_answer("So, 44.") == "44"
-        assert extract_candidate_answer("Thus 44.") == "44"
+        prompt_math = "What is 17 times 23?"
+        assert extract_candidate_answer("Therefore, the answer is 44.", "What is 40 + 4?") == "44"
+        assert extract_candidate_answer("The total is 391.", prompt_math) == "391"
+        assert extract_candidate_answer("So, 44.", "What is 40 + 4?") == "44"
+        assert extract_candidate_answer("Thus 44.", "What is 40 + 4?") == "44"
+
+    def test_restated_prompt_number_twelve_endings_differ_and_thursday_pair_matches(self):
+        """Restated input number '12' is not extracted as candidate; answer words after it are used."""
+        prompt = "If today is Wednesday, what day is it 12 days from now?"
+        e1 = "Therefore, 12 days from today, which is Wednesday, will be a Sunday."
+        e2 = "Therefore, 12 days from Wednesday is a Monday."
+        e3 = "Therefore, 12 days from now would be Thursday."
+        e3_dup = "Therefore, 12 days from now would be Thursday."
+
+        c1 = extract_candidate_answer(e1, prompt)
+        c2 = extract_candidate_answer(e2, prompt)
+        c3 = extract_candidate_answer(e3, prompt)
+        c3_dup = extract_candidate_answer(e3_dup, prompt)
+
+        assert c1 == "sunday"
+        assert c2 == "monday"
+        assert c3 == "thursday"
+        assert len({c1, c2, c3}) == 3
+        # Thursday / Thursday pair matches
+        assert c3 == c3_dup == "thursday"
+
+    def test_restated_prompt_number_fifteen_endings_differ(self):
+        """Restated input number '15' is not extracted as candidate; answer words after it are used."""
+        prompt = "If today is Thursday, what day is it 15 days from now?"
+        e1 = "Therefore, 15 days from now will also be a Friday."
+        e2 = "So, 15 days from today, which is Friday, is Saturday."
+        e3 = "Therefore, 15 days from now is a Sunday."
+
+        c1 = extract_candidate_answer(e1, prompt)
+        c2 = extract_candidate_answer(e2, prompt)
+        c3 = extract_candidate_answer(e3, prompt)
+
+        assert c1 == "friday"
+        assert c2 == "saturday"
+        assert c3 == "sunday"
+        assert len({c1, c2, c3}) == 3
+
+    def test_three_boxed_negative_fifteen_replies_agree(self):
+        """Three step-by-step sequential math replies ending in boxed answer still agree."""
+        prompt = "A bank account starts at $50. A withdrawal of $80 is made, then a deposit of $25, then another withdrawal of $10. What is the final balance?"
+        r1 = r"1. Balance 50. 2. Withdraw 80. Therefore \boxed{-15}."
+        r2 = r"Step 1: 50 - 80 = -30. Step 2: -30 + 25 = -5. Step 3: -5 - 10 = -15. Final answer: \boxed{-15}."
+        r3 = r"After calculation, therefore \boxed{-15}."
+
+        c1 = extract_candidate_answer(r1, prompt)
+        c2 = extract_candidate_answer(r2, prompt)
+        c3 = extract_candidate_answer(r3, prompt)
+
+        assert c1 == "-15"
+        assert c2 == "-15"
+        assert c3 == "-15"
+        assert c1 == c2 == c3
+
+    def test_real_answer_matching_input_number_is_kept(self):
+        """A real answer that equals an input number is kept if in boxed, follows 'the answer is', or is final token."""
+        prompt = "Alice has 10 apples. She gives 0 to Bob. How many apples does Alice have?"
+        assert extract_candidate_answer("The answer is 10.", prompt) == "10"
+        assert extract_candidate_answer(r"Therefore \boxed{10}", prompt) == "10"
+        assert extract_candidate_answer("Therefore, Alice has 10.", prompt) == "10"
 
     def test_dinosaur_gift_ideas_escalate_to_api(self):
         """Different open-ended list responses disagree on full text and escalate to API."""

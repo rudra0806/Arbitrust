@@ -34,7 +34,7 @@ def evaluate_split(split, tasks, local, api, sc):
         always_local_correct += 1 if lrec.get("correct") else 0
         always_api_correct += 1 if arec.get("correct") else 0
 
-        candidates = [extract_candidate_answer(r) for r in screc["replies"][:N_SAMPLES]]
+        candidates = [extract_candidate_answer(r, t["prompt"]) for r in screc["replies"][:N_SAMPLES]]
         candidates = [c for c in candidates if c is not None]
         agree = len(candidates) >= 2 and len(set(candidates)) == 1
 

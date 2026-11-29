@@ -13,7 +13,7 @@ for i in range(N_SAMPLES):
     r = local(prompt)
     text = r["text"]
     grounded = is_grounded(prompt, text)
-    candidate = extract_candidate_answer(text)
+    candidate = extract_candidate_answer(text, prompt)
     reply_nums = extract_numbers(text)
     print(f"--- Sample {i+1} ---")
     print(f"grounded = {grounded}")

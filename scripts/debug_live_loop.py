@@ -11,7 +11,7 @@ for attempt in range(5):
     replies = [local(prompt)["text"] for _ in range(N_SAMPLES)]
     grounded_flags = [is_grounded(prompt, r) for r in replies]
     grounded_replies = [r for r, g in zip(replies, grounded_flags) if g]
-    candidates = [extract_candidate_answer(r) for r in grounded_replies]
+    candidates = [extract_candidate_answer(r, prompt) for r in grounded_replies]
     candidates = [c for c in candidates if c is not None]
     agree = len(candidates) >= 2 and len(set(candidates)) == 1
     print(f"grounded_flags: {grounded_flags}")
