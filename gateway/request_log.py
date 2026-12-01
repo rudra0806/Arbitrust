@@ -22,7 +22,7 @@ _WARNED = False
 CALCULATOR_ASSUMED_TOKENS_IN = 35
 CALCULATOR_ASSUMED_TOKENS_OUT = 15
 
-ALL_SOURCES = ("local", "api", "calculator", "error")
+ALL_SOURCES = ("local", "api", "calculator", "unverified", "error")
 
 
 def get_db_path() -> Path:

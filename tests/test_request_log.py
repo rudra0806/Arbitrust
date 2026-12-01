@@ -246,11 +246,12 @@ class TestAskLoggingIntegration:
             mock_api_cls.return_value = mock_api
 
             res = ask(prompt, verbose=False, log=True)
-            assert res["source"] == "error"
+            assert res["source"] == "unverified"
+            assert res["answer"] == "Answer A"
 
         history = get_history(limit=1)
         assert len(history) == 1
-        assert history[0]["source"] == "error"
+        assert history[0]["source"] == "unverified"
 
     def test_ask_log_false_does_not_log(self):
         prompt = "what day will it be 1 days after Sunday"

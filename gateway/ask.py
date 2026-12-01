@@ -296,11 +296,18 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
 
     local = LocalModelSampled()
     local_responses = []
+    local_failed = False
     for i in range(N_SAMPLES):
         if verbose:
             print(f"  Asking local model (try {i+1}/{N_SAMPLES})...", file=sys.stderr)
-        r = local(prompt)
-        local_responses.append(r)
+        try:
+            r = local(prompt)
+            local_responses.append(r)
+        except RuntimeError as exc:
+            local_failed = True
+            if verbose:
+                print(f"  [FALLBACK] Local model unavailable ({exc}); escalating straight to API...", file=sys.stderr)
+            break
 
     replies = [r["text"] if isinstance(r, dict) else str(r) for r in local_responses]
 
@@ -309,7 +316,7 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
 
     candidates = [extract_candidate_answer(r, prompt) for r in grounded_replies]
     candidates = [c for c in candidates if c is not None]
-    agree = len(candidates) >= 2 and len(set(candidates)) == 1
+    agree = (not local_failed) and len(candidates) >= 2 and len(set(candidates)) == 1
 
     if agree:
         latency_s = time.perf_counter() - t0
@@ -330,13 +337,42 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
             )
         return {"answer": grounded_replies[0], "source": "local", "samples_agreed": True}
     else:
-        if verbose:
+        if verbose and not local_failed:
             print(f"  [ESCALATE] Samples disagreed or ungrounded, asking the API model...", file=sys.stderr)
-        api = APIModel()
         try:
+            api = APIModel()
             r = api(prompt)
-        except RuntimeError as exc:
+        except (RuntimeError, ValueError) as exc:
             latency_s = time.perf_counter() - t0
+            fallback_pool = grounded_replies if grounded_replies else replies
+            if fallback_pool:
+                counts = {}
+                reply_cands = []
+                for rep in fallback_pool:
+                    cand = extract_candidate_answer(rep, prompt)
+                    reply_cands.append((rep, cand))
+                    if cand is not None:
+                        counts[cand] = counts.get(cand, 0) + 1
+                majority_reply = fallback_pool[0]
+                if counts:
+                    best_cand = max(counts.items(), key=lambda kv: kv[1])[0]
+                    for rep, cand in reply_cands:
+                        if cand == best_cand:
+                            majority_reply = rep
+                            break
+                if verbose:
+                    print(f"  [FALLBACK] API unreachable ({exc}); returning unverified local majority answer.", file=sys.stderr)
+                if log:
+                    log_request(
+                        source="unverified",
+                        latency_s=latency_s,
+                        prompt=prompt,
+                        samples_agreed=False,
+                        api_cost_usd=0.0,
+                        est_avoided_usd=0.0,
+                    )
+                return {"answer": majority_reply, "source": "unverified", "samples_agreed": False}
+
             if log:
                 log_request(
                     source="error",
@@ -349,6 +385,7 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
             return {"answer": f"Couldn't reach the API model: {exc}", "source": "error", "samples_agreed": False}
 
         latency_s = time.perf_counter() - t0
+        samples_agreed_val = None if (local_failed and not local_responses) else False
         if log:
             api_cost = r.get("est_cost_usd") if isinstance(r, dict) else None
             if api_cost is None and isinstance(r, dict):
@@ -357,17 +394,34 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                 source="api",
                 latency_s=latency_s,
                 prompt=prompt,
-                samples_agreed=False,
+                samples_agreed=samples_agreed_val,
                 api_cost_usd=float(api_cost or 0.0),
                 est_avoided_usd=0.0,
             )
-        return {"answer": r["text"], "source": "api", "samples_agreed": False}
+        return {"answer": r["text"], "source": "api", "samples_agreed": samples_agreed_val}
 
-def main():
-    if len(sys.argv) > 1:
-        prompt = " ".join(sys.argv[1:])
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+
+    if args and args[0] == "serve":
+        import argparse
+        import uvicorn
+
+        parser = argparse.ArgumentParser(prog="arbitrust serve", description="Start the Arbitrust HTTP server.")
+        parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+        parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+        parsed = parser.parse_args(args[1:])
+        uvicorn.run("gateway.server:app", host=parsed.host, port=parsed.port)
+        return
+
+    if args and args[0] == "ask":
+        args = args[1:]
+
+    if args:
+        prompt = " ".join(args)
     else:
         prompt = input("Ask something: ")
+
     result = ask(prompt)
     print(f"\n[{result['source'].upper()}]")
     print(result["answer"])

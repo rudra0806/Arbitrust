@@ -1,3 +1,4 @@
+import re
 """
 gateway/models.py
 -----------------
@@ -193,6 +194,23 @@ _DEFAULT_COSTS = {
 _API_INTER_CALL_DELAY_S = 2
 
 
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d{1,3}[\s.-]+)?(?:\(?\d{2,5}\)?[\s.-]+)*\d{3,5}[\s.-]?\d{3,5}(?!\w)")
+_KEY_RE = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z\-_]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{12,})\b"
+)
+
+
+def mask_pii(text: str) -> str:
+    """Best-effort PII redaction for prompts sent to external APIs."""
+    if not text:
+        return text
+    masked = _KEY_RE.sub("[KEY]", text)
+    masked = _EMAIL_RE.sub("[EMAIL]", masked)
+    masked = _PHONE_RE.sub("[PHONE]", masked)
+    return masked
+
+
 class APIModel:
     """
     Calls a hosted LLM API (Gemini or Groq) using plain HTTP requests.
@@ -321,13 +339,14 @@ class APIModel:
     def __call__(self, prompt: str) -> dict:
         # Fixed delay right before each call to avoid bursting per-minute rate limits
         time.sleep(2)
+        masked_prompt = mask_pii(prompt)
 
         t0 = time.perf_counter()
         try:
             if self.provider == "gemini":
-                text, tokens_in, tokens_out = self._gemini_call(prompt)
+                text, tokens_in, tokens_out = self._gemini_call(masked_prompt)
             else:
-                text, tokens_in, tokens_out = self._groq_call(prompt)
+                text, tokens_in, tokens_out = self._groq_call(masked_prompt)
         except RuntimeError as exc:
             # Redact the key before the message propagates to any log or traceback
             safe_msg = self._redact(str(exc))

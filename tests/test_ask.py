@@ -341,3 +341,54 @@ class TestAnswerMatchingSharedModule:
         assert ig is ga.is_grounded
         assert en is ga.extract_numbers
 
+
+
+class TestTwoWayFallback:
+    def test_local_down_goes_straight_to_api(self):
+        prompt = "What is the capital of Japan?"
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local = MagicMock()
+            mock_local.side_effect = RuntimeError("Connection refused")
+            mock_local_cls.return_value = mock_local
+
+            mock_api = MagicMock()
+            mock_api.return_value = {"text": "Tokyo"}
+            mock_api_cls.return_value = mock_api
+
+            res = ask(prompt, verbose=False, log=False)
+            assert res["source"] == "api"
+            assert res["answer"] == "Tokyo"
+            assert mock_local.call_count == 1
+            mock_api.assert_called_once_with(prompt)
+
+    def test_both_local_and_api_down_returns_error(self):
+        prompt = "What is the capital of Japan?"
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local = MagicMock()
+            mock_local.side_effect = RuntimeError("Ollama timeout")
+            mock_local_cls.return_value = mock_local
+
+            mock_api = MagicMock()
+            mock_api.side_effect = RuntimeError("API down")
+            mock_api_cls.return_value = mock_api
+
+            res = ask(prompt, verbose=False, log=False)
+            assert res["source"] == "error"
+            assert "API down" in res["answer"]
+
+
+def test_api_model_init_failure_falls_back_cleanly(monkeypatch):
+    from gateway import ask as ask_mod
+
+    def fake_local(prompt, **kwargs):
+        return {"text": "Paris", "latency_s": 0.01, "tokens_in": 5, "tokens_out": 1, "est_cost_usd": 0.0, "truncated": False}
+
+    def broken_api_init():
+        raise RuntimeError("bad api init")
+
+    monkeypatch.setattr(ask_mod, "LocalModelSampled", lambda: fake_local)
+    monkeypatch.setattr(ask_mod, "APIModel", broken_api_init)
+
+    res = ask_mod.ask("What is the capital of France?", verbose=False, log=False)
+    assert res["source"] in ("local", "unverified")
+    assert "Paris" in res["answer"]

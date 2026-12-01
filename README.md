@@ -492,3 +492,5 @@ results/                  # saved model outputs, one file per run
   fresh questions outside the original 481-task benchmark. That process is
   not exhaustive — it's evidence the approach is sound and self-correcting
   when problems are found, not proof that no further problems exist.
+
+- **PII masking (best-effort):** Before escalating a prompt to an external API model, Arbitrust redacts common email addresses, phone numbers, and key-shaped strings using placeholders (`[EMAIL]`, `[PHONE]`, `[KEY]`). Pattern matching is best-effort only and may miss unusual formats or context-specific sensitive data.

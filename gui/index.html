@@ -4,201 +4,754 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Arbitrust</title>
+<link rel="icon" type="image/png" href="/logo">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #f4f5f4;
+    --bg: #f6f7f6;
+    --sidebar-bg: #eef0ef;
     --surface: #ffffff;
-    --text: #15171b;
-    --text-muted: #666a66;
-    --border: #d7dad6;
-    --accent: #1f6b63;
+    --surface-hover: #f2f4f3;
+    --text: #14171a;
+    --text-secondary: #525860;
+    --text-muted: #7a818a;
+    --border: #dfe3e1;
+    --accent: #197163;
+    --accent-hover: #145c51;
+    --accent-soft: rgba(25, 113, 99, 0.11);
     --accent-text: #ffffff;
-    --local-bg: #e2f1dd; --local-text: #2f6b2a;
-    --api-bg: #f7e9d2;   --api-text: #8a5a16;
-    --calc-bg: #e8e2f5;  --calc-text: #5a3fa0;
-    --danger-bg: #f7e2e0; --danger-text: #9a3b30;
+    --user-bg: #197163;
+    --user-text: #ffffff;
+    --local-bg: #e1f3e6; --local-text: #1f6e3a; --local-bar: #288a4a;
+    --api-bg: #faebd7;   --api-text: #945814;   --api-bar: #d48224;
+    --calc-bg: #ebe5f8;  --calc-text: #593ca6;  --calc-bar: #7856d6;
+    --danger-bg: #fce6e4; --danger-text: #a33327;
+    --composer-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
     color-scheme: light;
   }
+
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #15171b; --surface: #1d2025;
-      --text: #eceeec; --text-muted: #9a9e9a; --border: #30343a;
-      --accent: #3fa89b; --accent-text: #0b0d0c;
-      --local-bg: #1e3321; --local-text: #7fd17a;
-      --api-bg: #3a2c15;   --api-text: #e2ab59;
-      --calc-bg: #2a2340;  --calc-text: #b79af0;
-      --danger-bg: #3a211f; --danger-text: #e18a7e;
+      --bg: #0f1114;
+      --sidebar-bg: #14171b;
+      --surface: #181c21;
+      --surface-hover: #1f242b;
+      --text: #eef0f2;
+      --text-secondary: #a7aeb7;
+      --text-muted: #737b86;
+      --border: #252a32;
+      --accent: #38b2a0;
+      --accent-hover: #47c5b2;
+      --accent-soft: rgba(56, 178, 160, 0.14);
+      --accent-text: #091311;
+      --user-bg: #1f6b60;
+      --user-text: #f4f8f7;
+      --local-bg: rgba(52, 168, 83, 0.15); --local-text: #6fd68e; --local-bar: #3fb966;
+      --api-bg: rgba(230, 154, 56, 0.15);  --api-text: #eeb05a;  --api-bar: #e39a38;
+      --calc-bg: rgba(155, 126, 235, 0.16);--calc-text: #baa3f5; --calc-bar: #9b7eeb;
+      --danger-bg: rgba(226, 85, 73, 0.16);--danger-text: #ef8b80;
+      --composer-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
       color-scheme: dark;
     }
   }
+
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; min-height: 100%; }
-  body {
-    background: var(--bg); color: var(--text);
-    font-family: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
-    display: flex; justify-content: center;
-    padding: calc(env(safe-area-inset-top, 0px) + 24px) 20px calc(env(safe-area-inset-bottom, 0px) + 24px);
-    min-height: 100vh;
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  .mono { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; }
-  /* margin: auto centers this vertically when content is short, and falls
-     back to normal top-down scrolling (nothing clipped) once content grows
-     taller than the screen — align-items:center on the parent would clip
-     the overflow instead, which was the original bug. */
-  .wrap { width: 100%; max-width: 760px; margin: auto 0; }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-  .masthead { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 36px; }
-  h1 { font-size: 1.7rem; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
-  .status-line { display: flex; align-items: center; gap: 7px; font-size: 0.82rem; color: var(--text-muted); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; }
-  .dot.ok { background: var(--accent); }
+  .shell {
+    display: flex;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  /* Main Chat Pane */
+  .main-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--bg);
+  }
+
+  .header {
+    height: 56px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-text);
+    display: grid;
+    place-items: center;
+    font-weight: 600;
+    font-size: 0.9rem;
+  }
+  .brand-name {
+    font-size: 1.02rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+  }
+  .dot.ok { background: var(--local-bar); }
   .dot.down { background: var(--danger-text); }
 
-  .console {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; padding: 6px; display: flex; align-items: flex-end; gap: 8px;
-    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .hdr-btn {
+    height: 32px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .hdr-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .hdr-btn.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .hdr-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  /* Messages Stream */
+  .stream {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 20px 12px;
+    display: flex;
+    flex-direction: column;
+  }
+  .stream-inner {
+    width: 100%;
+    max-width: 740px;
+    margin: 0 auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .empty-state {
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+  }
+  .empty-emblem {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    font-weight: 600;
+    font-size: 1.2rem;
+  }
+  .empty-title {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  /* Chat Turns */
+  .turn {
+    display: flex;
+    flex-direction: column;
+    animation: rise 0.16s ease-out;
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .turn.user {
+    align-items: flex-end;
+  }
+  .turn.bot {
+    align-items: flex-start;
+  }
+
+  .user-bubble {
+    max-width: 78%;
+    background: var(--user-bg);
+    color: var(--user-text);
+    padding: 11px 16px;
+    border-radius: 18px 18px 4px 18px;
+    font-size: 0.96rem;
+    line-height: 1.52;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .bot-card {
+    width: 100%;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .bot-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 0.8rem;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .bot-content {
+    flex: 1;
+    min-width: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px 16px 16px 16px;
+    padding: 13px 16px;
+  }
+  .turn.bot.is-error .bot-content {
+    background: var(--danger-bg);
+    border-color: transparent;
+    color: var(--danger-text);
+  }
+
+  .bot-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+  .src-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    font-weight: 500;
+    padding: 2px 9px;
+    border-radius: 999px;
+  }
+  .src-pill.local { background: var(--local-bg); color: var(--local-text); }
+  .src-pill.api { background: var(--api-bg); color: var(--api-text); }
+  .src-pill.calculator { background: var(--calc-bg); color: var(--calc-text); }
+  .src-pill.unverified { background: var(--api-bg); color: var(--api-text); }
+  .src-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  .msg-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .act-btn {
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.71rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .act-btn:hover {
+    background: var(--surface-hover);
+    border-color: var(--border);
+    color: var(--text);
+  }
+  .act-btn:disabled { opacity: 0.45; cursor: default; }
+
+  .answer-body {
+    font-size: 0.96rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .answer-foot {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 0.74rem;
+    color: var(--text-muted);
+  }
+
+  /* Typing Dots */
+  .dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 2px;
+  }
+  .dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    animation: pulse 1.2s infinite ease-in-out;
+  }
+  .dots span:nth-child(2) { animation-delay: 0.16s; }
+  .dots span:nth-child(3) { animation-delay: 0.32s; }
+  @keyframes pulse {
+    0%, 80%, 100% { transform: scale(0.75); opacity: 0.4; }
+    40% { transform: scale(1); opacity: 1; }
+  }
+
+  /* Composer */
+  .composer-area {
+    padding: 12px 20px calc(env(safe-area-inset-bottom, 0px) + 36px);
+    flex-shrink: 0;
+  }
+  .composer-box {
+    max-width: 740px;
+    margin: 0 auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 6px 6px 6px 14px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    box-shadow: var(--composer-shadow);
+    transition: border-color 0.15s;
+  }
+  .composer-box:focus-within {
+    border-color: var(--accent);
   }
   textarea {
-    flex: 1; border: none; background: transparent; color: var(--text);
-    font: inherit; font-size: 1.15rem; padding: 18px 10px 18px 20px;
-    resize: none; min-height: 64px; max-height: 220px; line-height: 1.45;
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.96rem;
+    line-height: 1.45;
+    padding: 8px 2px;
+    min-height: 38px;
+    max-height: 160px;
+    resize: none;
   }
   textarea:focus { outline: none; }
+  textarea::placeholder { color: var(--text-muted); }
 
   .send-btn {
-    width: 52px; height: 52px; border-radius: 12px; border: none;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer; flex-shrink: 0; margin: 6px;
-    background: var(--accent); color: var(--accent-text);
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    border: none;
+    background: var(--accent);
+    color: var(--accent-text);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s, transform 0.1s;
   }
-  .send-btn:disabled { opacity: 0.45; cursor: default; }
-  .send-btn svg { width: 22px; height: 22px; }
+  .send-btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .send-btn:disabled { opacity: 0.4; cursor: default; }
+  .send-btn svg { width: 17px; height: 17px; }
   .send-btn .spin { animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .send-btn .spin { animation: none; } }
 
-  .hint { font-size: 0.85rem; color: var(--text-muted); margin: 12px 4px 0; text-align: center; }
-
-  .panel {
-    margin-top: 26px; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; padding: 28px 28px 24px; display: none;
+  .composer-note {
+    max-width: 740px;
+    margin: 7px auto 0;
+    text-align: center;
+    font-size: 0.72rem;
+    color: var(--text-muted);
   }
-  .panel.show { display: block; }
-  .panel.error { background: var(--danger-bg); border-color: var(--danger-bg); }
 
-  .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
-  .badge {
-    display: inline-flex; align-items: center; gap: 7px;
-    font-size: 0.82rem; font-weight: 500; padding: 6px 13px; border-radius: 8px;
-    letter-spacing: 0.01em;
+  /* Side Telemetry Panel */
+  .side-panel {
+    width: 300px;
+    flex-shrink: 0;
+    background: var(--sidebar-bg);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow-y: auto;
+    padding: 16px;
+    gap: 18px;
   }
-  .badge.local { background: var(--local-bg); color: var(--local-text); }
-  .badge.api { background: var(--api-bg); color: var(--api-text); }
-  .badge.calculator { background: var(--calc-bg); color: var(--calc-text); }
-  .badge-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-
-  .dl-group { display: flex; gap: 8px; }
-  .dl-btn {
-    background: var(--accent); border: none; color: var(--accent-text);
-    border-radius: 9px; height: 38px; padding: 0 14px; display: flex; align-items: center;
-    gap: 6px; cursor: pointer; flex-shrink: 0; font-size: 0.78rem; font-weight: 500;
-    font-family: inherit;
+  .side-panel.collapsed {
+    display: none;
   }
-  .dl-btn:hover { filter: brightness(1.08); }
-  .dl-btn:disabled { opacity: 0.5; cursor: default; }
-  .dl-btn svg { width: 15px; height: 15px; }
+  @media (max-width: 900px) {
+    .side-panel {
+      position: fixed;
+      top: 56px;
+      right: 0;
+      bottom: 0;
+      z-index: 30;
+      box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25);
+    }
+  }
 
-  .answer-text { white-space: pre-wrap; line-height: 1.6; font-size: 1.08rem; }
-  .meta { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 0.84rem; color: var(--text-muted); }
+  .panel-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.71rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+  }
 
-  .error-text { font-size: 1rem; color: var(--danger-text); }
+  .hero-stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px 14px;
+    margin-bottom: 8px;
+  }
+  .hero-stat-label {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+  }
+  .hero-stat-value {
+    font-size: 1.45rem;
+    font-weight: 600;
+    color: var(--local-text);
+    line-height: 1.15;
+  }
+
+  .cost-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .mini-stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px 11px;
+  }
+  .mini-stat-label {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+  .mini-stat-val {
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+
+  /* Routing Mix Bar */
+  .mix-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 13px;
+  }
+  .mix-bar {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+    display: flex;
+    margin-bottom: 10px;
+  }
+  .mix-seg.local { background: var(--local-bar); }
+  .mix-seg.calc { background: var(--calc-bar); }
+  .mix-seg.api { background: var(--api-bar); }
+  .mix-legend {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .legend-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+
+  /* Activity Rows */
+  .log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .log-row {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.75rem;
+  }
+  .log-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .log-src {
+    font-weight: 500;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-size: 0.7rem;
+  }
+  .log-src.local { background: var(--local-bg); color: var(--local-text); }
+  .log-src.api { background: var(--api-bg); color: var(--api-text); }
+  .log-src.calculator { background: var(--calc-bg); color: var(--calc-text); }
+  .log-src.unverified { background: var(--api-bg); color: var(--api-text); }
+  .log-meta {
+    color: var(--text-muted);
+    font-size: 0.71rem;
+  }
+  .log-cost {
+    color: var(--text-secondary);
+    font-size: 0.73rem;
+    flex-shrink: 0;
+  }
+
+  .logo img, .empty-emblem img, .bot-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    border-radius: inherit;
+  }
+
+  .logo img, .empty-emblem img, .bot-avatar img {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+    border-radius: inherit;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="shell">
 
-  <div class="masthead">
-    <h1>Arbitrust</h1>
-    <div class="status-line mono">
-      <span class="dot" id="statusDot"></span>
-      <span id="statusLabel">checking&#8230;</span>
-    </div>
-  </div>
-
-  <div class="console">
-    <textarea id="promptInput" placeholder="Ask something&#8230;" rows="1"></textarea>
-    <button class="send-btn" id="askBtn" onclick="askQuestion()" aria-label="Send">
-      <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-    </button>
-  </div>
-  <p class="hint">Ctrl/Cmd + Enter to send &middot; routes to the local model, your API model, or a direct calculator</p>
-
-  <div class="panel error" id="errorPanel">
-    <div class="error-text" id="errorText"></div>
-  </div>
-
-  <div class="panel" id="answerPanel">
-    <div class="panel-head">
-      <span class="badge" id="sourceBadge"><span class="badge-dot"></span><span id="sourceLabel"></span></span>
-      <div class="dl-group">
-        <button class="dl-btn" id="downloadMdBtn" onclick="downloadMd()" title="Download as Markdown (instant, no server needed)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 11l5 5 5-5M5 21h14"/></svg>
-          .md
+  <div class="main-pane">
+    <header class="header">
+      <div class="brand">
+        <div class="logo"><img src="/logo?v=2" alt="Arbitrust"></div>
+        <span class="brand-name">Arbitrust</span>
+        <span class="status-chip mono">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusLabel">checking</span>
+        </span>
+      </div>
+      <div class="header-actions">
+        <button class="hdr-btn" onclick="clearChat()" title="Start a new chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+          New chat
         </button>
-        <button class="dl-btn" id="downloadDocxBtn" onclick="downloadDocx()" title="Download as a Word document">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 11l5 5 5-5M5 21h14"/></svg>
-          .docx
+        <button class="hdr-btn active" id="panelToggleBtn" onclick="toggleSidePanel()" title="Toggle cost &amp; routing panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/></svg>
+          <span class="mono" id="headerCostPill">Stats</span>
         </button>
       </div>
+    </header>
+
+    <main class="stream" id="chatStream">
+      <div class="stream-inner" id="chatMessages">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-emblem"><img src="/logo?v=2" alt="Arbitrust"></div>
+          <h1 class="empty-title">Ask Arbitrust anything</h1>
+        </div>
+      </div>
+    </main>
+
+    <div class="composer-area">
+      <div class="composer-box">
+        <textarea id="promptInput" placeholder="Message Arbitrust&#8230;" rows="1"></textarea>
+        <button class="send-btn" id="askBtn" onclick="askQuestion()" aria-label="Send message">
+          <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
     </div>
-    <div class="answer-text" id="answerText"></div>
-    <div class="meta" id="metaText"></div>
   </div>
 
-  <div class="panel" id="savingsPanel" style="display:none; margin-top: 20px; padding: 20px 24px;">
-    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-      <span style="font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Savings</span>
-      <span class="mono" id="savingsReqCount" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+  <aside class="side-panel" id="sidePanel">
+    <div>
+      <div class="panel-sec-head">
+        <span>Cost &amp; Savings</span>
+        <span class="mono" id="totalReqLabel">0 total</span>
+      </div>
+      <div class="hero-stat">
+        <div class="hero-stat-label">Handled Without API</div>
+        <div class="hero-stat-value mono" id="pctWithoutApi">0.0%</div>
+      </div>
+      <div class="cost-pair">
+        <div class="mini-stat">
+          <div class="mini-stat-label">Avoided (est.)</div>
+          <div class="mini-stat-val mono" id="costAvoided" style="color: var(--accent);">$0.0000</div>
+        </div>
+        <div class="mini-stat">
+          <div class="mini-stat-label">API Spent</div>
+          <div class="mini-stat-val mono" id="costSpent" style="color: var(--api-text);">$0.0000</div>
+        </div>
+      </div>
     </div>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px;">
-      <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;">
-        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 4px;">Without API</div>
-        <div class="mono" id="savingsPctWithoutApi" style="font-size: 1.15rem; font-weight: 600; color: var(--local-text);">--</div>
+
+    <div>
+      <div class="panel-sec-head">
+        <span>Routing Mix</span>
       </div>
-      <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;">
-        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 4px;">Cost Avoided (est.)</div>
-        <div class="mono" id="savingsCostAvoided" style="font-size: 1.15rem; font-weight: 600; color: var(--accent);">$0.00 est.</div>
-      </div>
-      <div style="background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;">
-        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 4px;">API Spent (est.)</div>
-        <div class="mono" id="savingsCostSpent" style="font-size: 1.15rem; font-weight: 600; color: var(--api-text);">$0.00 est.</div>
+      <div class="mix-card">
+        <div class="mix-bar">
+          <div class="mix-seg local" id="barLocal" style="width: 0%"></div>
+          <div class="mix-seg calc" id="barCalc" style="width: 0%"></div>
+          <div class="mix-seg api" id="barApi" style="width: 0%"></div>
+        </div>
+        <div class="mix-legend">
+          <div class="legend-item">
+            <span class="legend-left"><span class="swatch" style="background: var(--local-bar);"></span>Local</span>
+            <span class="mono" id="cntLocal">0</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-left"><span class="swatch" style="background: var(--calc-bar);"></span>Calc</span>
+            <span class="mono" id="cntCalc">0</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-left"><span class="swatch" style="background: var(--api-bar);"></span>API</span>
+            <span class="mono" id="cntApi">0</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-left"><span class="swatch" style="background: var(--text-muted);"></span>Unverif.</span>
+            <span class="mono" id="cntUnverif">0</span>
+          </div>
+        </div>
       </div>
     </div>
-  </div>
+
+    <div>
+      <div class="panel-sec-head">
+        <span>Recent Activity</span>
+        <span class="mono" id="historyCount">0</span>
+      </div>
+      <div class="log-list" id="historyList">
+        <div class="log-row" style="color: var(--text-muted);">No requests yet.</div>
+      </div>
+    </div>
+  </aside>
 
 </div>
 
 <script>
-  const SERVER_URL = "http://localhost:8000";
-  let lastResult = null;
+  const API_BASE = window.location.protocol.startsWith("http") ? "" : "http://127.0.0.1:8000";
+  const STORAGE_KEY = "arbitrust_chat_history_v1";
+  let messages = [];
+  let isSending = false;
+
+  const streamEl = document.getElementById("chatStream");
+  const chatBox = document.getElementById("chatMessages");
+  const emptyState = document.getElementById("emptyState");
+  const input = document.getElementById("promptInput");
 
   function autoGrow(el) {
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 220) + "px";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
   }
-  const input = document.getElementById("promptInput");
   input.addEventListener("input", () => autoGrow(input));
+
+  function scrollToBottom() {
+    streamEl.scrollTop = streamEl.scrollHeight;
+  }
+
+  function toggleSidePanel() {
+    const panel = document.getElementById("sidePanel");
+    const btn = document.getElementById("panelToggleBtn");
+    const collapsed = panel.classList.toggle("collapsed");
+    btn.classList.toggle("active", !collapsed);
+  }
 
   async function checkHealth() {
     const dot = document.getElementById("statusDot");
     const label = document.getElementById("statusLabel");
     try {
-      const resp = await fetch(SERVER_URL + "/health");
+      const resp = await fetch(API_BASE + "/health");
       if (resp.ok) {
         dot.className = "dot ok";
         label.textContent = "connected";
@@ -207,131 +760,319 @@
       }
     } catch {
       dot.className = "dot down";
-      label.textContent = "server offline";
+      label.textContent = "offline";
     }
   }
-  checkHealth();
-  updateSavings();
 
-  async function updateSavings() {
-    const panel = document.getElementById("savingsPanel");
+  async function updateStats() {
     try {
-      const resp = await fetch(SERVER_URL + "/stats");
-      if (!resp.ok) {
-        panel.style.display = "none";
-        return;
-      }
+      const resp = await fetch(API_BASE + "/stats");
+      if (!resp.ok) return;
       const data = await resp.json();
-      if (!data || data.total_requests === undefined) {
-        panel.style.display = "none";
-        return;
-      }
-      const n = data.total_requests;
-      document.getElementById("savingsReqCount").textContent =
-        n + " request" + (n === 1 ? "" : "s") + " handled";
+      if (!data || data.total_requests === undefined) return;
+
+      const total = data.total_requests || 0;
+      document.getElementById("totalReqLabel").textContent = total + " total";
 
       const pct = data.pct_without_api !== undefined ? data.pct_without_api : 0;
       const pctDisplay = pct > 1 ? pct : pct * 100;
-      document.getElementById("savingsPctWithoutApi").textContent = pctDisplay.toFixed(1) + "%";
+      document.getElementById("pctWithoutApi").textContent = pctDisplay.toFixed(1) + "%";
+      document.getElementById("headerCostPill").textContent = pctDisplay.toFixed(0) + "% local";
 
       const avoided = data.total_est_avoided_usd || 0;
-      document.getElementById("savingsCostAvoided").textContent =
-        "$" + avoided.toFixed(4) + " est.";
+      document.getElementById("costAvoided").textContent = "$" + avoided.toFixed(4);
 
       const spent = data.total_api_cost_usd || 0;
-      document.getElementById("savingsCostSpent").textContent =
-        "$" + spent.toFixed(4) + " est.";
+      document.getElementById("costSpent").textContent = "$" + spent.toFixed(4);
 
-      panel.style.display = "block";
+      const c = data.counts || {};
+      const nLocal = c.local || 0;
+      const nCalc = c.calculator || 0;
+      const nApi = c.api || 0;
+      const nUnv = c.unverified || 0;
+
+      document.getElementById("cntLocal").textContent = nLocal;
+      document.getElementById("cntCalc").textContent = nCalc;
+      document.getElementById("cntApi").textContent = nApi;
+      document.getElementById("cntUnverif").textContent = nUnv;
+
+      const denom = Math.max(total, 1);
+      document.getElementById("barLocal").style.width = ((nLocal / denom) * 100) + "%";
+      document.getElementById("barCalc").style.width = ((nCalc / denom) * 100) + "%";
+      document.getElementById("barApi").style.width = ((nApi / denom) * 100) + "%";
     } catch {
-      panel.style.display = "none";
+      // ignore stats errors
     }
   }
 
-  // Restore the last answer on page load, so a refresh doesn't lose it.
-  try {
-    const saved = localStorage.getItem("arbitrust_last_result");
-    if (saved) {
-      lastResult = JSON.parse(saved);
-      renderResult(lastResult);
+  function formatShortTime(isoStr) {
+    if (!isoStr) return "";
+    try {
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return "";
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "";
     }
-  } catch {
-    // ignore corrupt/missing storage
+  }
+
+  async function updateHistory() {
+    try {
+      const resp = await fetch(API_BASE + "/history?limit=8");
+      if (!resp.ok) return;
+      const rows = await resp.json();
+      if (!Array.isArray(rows)) return;
+
+      const listEl = document.getElementById("historyList");
+      document.getElementById("historyCount").textContent = String(rows.length);
+
+      if (!rows.length) {
+        listEl.innerHTML = '<div class="log-row" style="color: var(--text-muted);">No requests yet.</div>';
+        return;
+      }
+
+      listEl.innerHTML = "";
+      rows.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "log-row";
+
+        const left = document.createElement("div");
+        left.className = "log-left";
+
+        const src = document.createElement("span");
+        const sName = item.source || "local";
+        src.className = "log-src " + sName;
+        src.textContent = sName;
+
+        const meta = document.createElement("span");
+        meta.className = "log-meta mono";
+        const tStr = formatShortTime(item.ts);
+        const latStr = typeof item.latency_s === "number" ? item.latency_s.toFixed(1) + "s" : "";
+        meta.textContent = [tStr, latStr].filter(Boolean).join(" · ");
+
+        left.append(src, meta);
+
+        const cost = document.createElement("span");
+        cost.className = "log-cost mono";
+        const costVal = typeof item.api_cost_usd === "number" ? item.api_cost_usd : 0;
+        cost.textContent = "$" + costVal.toFixed(4);
+
+        row.append(left, cost);
+        listEl.appendChild(row);
+      });
+    } catch {
+      // ignore history errors
+    }
   }
 
   function setBtnLoading(loading) {
+    isSending = loading;
     const icon = document.getElementById("sendIcon");
     const btn = document.getElementById("askBtn");
     btn.disabled = loading;
     if (loading) {
       icon.innerHTML = '<circle class="spin" cx="12" cy="12" r="8" stroke-dasharray="38" stroke-dashoffset="14" style="transform-origin:center"></circle>';
     } else {
-      icon.innerHTML = '<path d="M5 12h14M13 6l6 6-6 6"/>';
+      icon.innerHTML = '<path d="M12 19V5M5 12l7-7 7 7"/>';
     }
   }
 
-  function renderResult(data) {
-    const badge = document.getElementById("sourceBadge");
-    badge.className = "badge " + data.source;
-    document.getElementById("sourceLabel").textContent =
-      data.source === "api" ? "API model" :
-      data.source === "calculator" ? "Calculator" : "Local model";
-
-    document.getElementById("answerText").textContent = data.answer;
-
-    const metaMsg =
-      data.source === "local" ? "3 local samples agreed \u2014 no API call, $0 cost." :
-      data.source === "api" ? "Local samples disagreed \u2014 escalated to the API model." :
-      "Answered directly, no model call needed.";
-    document.getElementById("metaText").textContent = metaMsg;
-
-    document.getElementById("answerPanel").classList.add("show");
+  function sourceInfo(source) {
+    if (source === "api") {
+      return { label: "API model", meta: "Escalated to API model" };
+    }
+    if (source === "calculator") {
+      return { label: "Calculator", meta: "Solved deterministically \u2014 $0 cost" };
+    }
+    if (source === "unverified") {
+      return { label: "Local (unverified)", meta: "API unreachable \u2014 unverified local majority" };
+    }
+    return { label: "Local model", meta: "3 local samples agreed \u2014 $0 cost" };
   }
 
-  function showError(msg) {
-    document.getElementById("answerPanel").classList.remove("show");
-    document.getElementById("errorText").textContent = msg;
-    document.getElementById("errorPanel").classList.add("show");
-  }
-
-  async function askQuestion() {
-    const prompt = input.value.trim();
-    document.getElementById("errorPanel").classList.remove("show");
-    if (!prompt) {
-      showError("Type a question first.");
+  function renderAllMessages() {
+    chatBox.innerHTML = "";
+    if (!messages.length) {
+      chatBox.appendChild(emptyState);
       return;
     }
 
+    messages.forEach((msg) => {
+      if (msg.role === "user") {
+        const turn = document.createElement("div");
+        turn.className = "turn user";
+        const bubble = document.createElement("div");
+        bubble.className = "user-bubble";
+        bubble.textContent = msg.text;
+        turn.appendChild(bubble);
+        chatBox.appendChild(turn);
+        return;
+      }
+
+      const turn = document.createElement("div");
+      turn.className = "turn bot" + (msg.source === "error" ? " is-error" : "");
+
+      const card = document.createElement("div");
+      card.className = "bot-card";
+
+      const avatar = document.createElement("div");
+      avatar.className = "bot-avatar";
+      avatar.innerHTML = '<img src="/logo?v=2" alt="Arbitrust">';
+
+      const content = document.createElement("div");
+      content.className = "bot-content";
+
+      if (msg.source === "error") {
+        content.textContent = msg.answer;
+        card.append(avatar, content);
+        turn.appendChild(card);
+        chatBox.appendChild(turn);
+        return;
+      }
+
+      const info = sourceInfo(msg.source);
+
+      const bar = document.createElement("div");
+      bar.className = "bot-bar";
+
+      const pill = document.createElement("span");
+      pill.className = "src-pill " + msg.source;
+      const dot = document.createElement("span");
+      dot.className = "src-dot";
+      const lbl = document.createElement("span");
+      lbl.textContent = info.label;
+      pill.append(dot, lbl);
+
+      const actions = document.createElement("div");
+      actions.className = "msg-actions";
+
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "act-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(msg.answer);
+          copyBtn.textContent = "Copied";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1200);
+        } catch {}
+      };
+
+      const mdBtn = document.createElement("button");
+      mdBtn.className = "act-btn";
+      mdBtn.textContent = ".md";
+      mdBtn.title = "Download Markdown";
+      mdBtn.onclick = () => downloadMd(msg);
+
+      const docxBtn = document.createElement("button");
+      docxBtn.className = "act-btn";
+      docxBtn.textContent = ".docx";
+      docxBtn.title = "Download Word document";
+      docxBtn.onclick = () => downloadDocx(msg, docxBtn);
+
+      actions.append(copyBtn, mdBtn, docxBtn);
+      bar.append(pill, actions);
+
+      const body = document.createElement("div");
+      body.className = "answer-body";
+      body.textContent = msg.answer;
+
+      const foot = document.createElement("div");
+      foot.className = "answer-foot";
+      foot.textContent = info.meta;
+
+      content.append(bar, body, foot);
+      card.append(avatar, content);
+      turn.appendChild(card);
+      chatBox.appendChild(turn);
+    });
+
+    scrollToBottom();
+  }
+
+  function appendTypingIndicator() {
+    const turn = document.createElement("div");
+    turn.className = "turn bot";
+    turn.id = "typingIndicator";
+    turn.innerHTML =
+      '<div class="bot-card">' +
+      '<div class="bot-avatar"><img src="/logo?v=2" alt="Arbitrust"></div>' +
+      '<div class="bot-content"><div class="dots"><span></span><span></span><span></span></div></div>' +
+      '</div>';
+    chatBox.appendChild(turn);
+    scrollToBottom();
+  }
+
+  function removeTypingIndicator() {
+    const el = document.getElementById("typingIndicator");
+    if (el) el.remove();
+  }
+
+  function saveHistory() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-40)));
+    } catch {}
+  }
+
+  function clearChat() {
+    messages = [];
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("arbitrust_last_result");
+    } catch {}
+    renderAllMessages();
+    input.focus();
+  }
+
+  async function askQuestion() {
+    if (isSending) return;
+    const prompt = input.value.trim();
+    if (!prompt) return;
+
+    input.value = "";
+    autoGrow(input);
+
+    messages.push({ role: "user", text: prompt });
+    renderAllMessages();
+    appendTypingIndicator();
     setBtnLoading(true);
-    document.getElementById("answerPanel").classList.remove("show");
 
     try {
-      const resp = await fetch(SERVER_URL + "/ask", {
+      const resp = await fetch(API_BASE + "/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt })
       });
       if (!resp.ok) throw new Error("Server returned status " + resp.status);
       const data = await resp.json();
-      lastResult = { prompt, ...data };
-      renderResult(lastResult);
-      updateSavings();
-      try {
-        localStorage.setItem("arbitrust_last_result", JSON.stringify(lastResult));
-      } catch {
-        // storage full or disabled; not critical, just skip persisting
-      }
+      removeTypingIndicator();
+      messages.push({
+        role: "bot",
+        prompt,
+        answer: data.answer,
+        source: data.source
+      });
+      renderAllMessages();
+      saveHistory();
+      updateStats();
+      updateHistory();
     } catch (err) {
-      showError("Couldn't reach the Arbitrust server on port 8000. Is it running? (" + err.message + ")");
+      removeTypingIndicator();
+      messages.push({
+        role: "bot",
+        prompt,
+        answer: "Couldn't reach the Arbitrust server. Is it running? (" + err.message + ")",
+        source: "error"
+      });
+      renderAllMessages();
     } finally {
       setBtnLoading(false);
+      input.focus();
     }
   }
 
-  function downloadMd() {
-    if (!lastResult) return;
-    const content = "# Question\n\n" + lastResult.prompt +
-      "\n\n# Answer (" + lastResult.source + ")\n\n" + lastResult.answer + "\n";
+  function downloadMd(msg) {
+    const content = "# Question\n\n" + msg.prompt +
+      "\n\n# Answer (" + msg.source + ")\n\n" + msg.answer + "\n";
     const blob = new Blob([content], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -343,18 +1084,16 @@
     URL.revokeObjectURL(url);
   }
 
-  async function downloadDocx() {
-    if (!lastResult) return;
-    const btn = document.getElementById("downloadDocxBtn");
+  async function downloadDocx(msg, btn) {
     btn.disabled = true;
     try {
-      const resp = await fetch(SERVER_URL + "/download", {
+      const resp = await fetch(API_BASE + "/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          prompt: lastResult.prompt,
-          answer: lastResult.answer,
-          source: lastResult.source
+          prompt: msg.prompt,
+          answer: msg.answer,
+          source: msg.source
         })
       });
       if (!resp.ok) throw new Error("Server returned status " + resp.status);
@@ -368,15 +1107,38 @@
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      showError("Couldn't generate the Word document. Is the server running? (" + err.message + ")");
+      messages.push({
+        role: "bot",
+        prompt: msg.prompt,
+        answer: "Couldn't generate the Word document. (" + err.message + ")",
+        source: "error"
+      });
+      renderAllMessages();
     } finally {
       btn.disabled = false;
     }
   }
 
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) askQuestion();
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      askQuestion();
+    }
   });
+
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length) {
+        messages = parsed;
+      }
+    }
+  } catch {}
+  renderAllMessages();
+  checkHealth();
+  updateStats();
+  updateHistory();
 </script>
 </body>
 </html>

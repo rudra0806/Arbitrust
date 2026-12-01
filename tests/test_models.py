@@ -270,3 +270,50 @@ class TestRetryLogic:
         # Initial call has inter-call delay (1.5s), then 2 retries with backoff 2s and 4s
         assert 2 in sleep_durations
         assert 4 in sleep_durations
+
+
+def test_api_model_masks_pii_before_gemini_call(monkeypatch):
+    from gateway import models
+
+    captured = {}
+
+    def fake_gemini(self, prompt):
+        captured["prompt"] = prompt
+        return "ok", 10, 5
+
+    monkeypatch.setattr(models.time, "sleep", lambda _: None)
+    monkeypatch.setattr(models.APIModel, "_gemini_call", fake_gemini)
+
+    m = models.APIModel()
+    m.provider = "gemini"
+    out = m("Contact me at alice@example.com or +91 98765 43210 using key sk-1234567890abcdef")
+
+    assert out["text"] == "ok"
+    assert "alice@example.com" not in captured["prompt"]
+    assert "98765 43210" not in captured["prompt"]
+    assert "sk-1234567890abcdef" not in captured["prompt"]
+    assert "[EMAIL]" in captured["prompt"]
+    assert "[PHONE]" in captured["prompt"]
+    assert "[KEY]" in captured["prompt"]
+
+
+def test_api_model_masks_pii_before_groq_call(monkeypatch):
+    from gateway import models
+
+    captured = {}
+
+    def fake_groq(self, prompt):
+        captured["prompt"] = prompt
+        return "ok", 8, 4
+
+    monkeypatch.setattr(models.time, "sleep", lambda _: None)
+    monkeypatch.setattr(models.APIModel, "_groq_call", fake_groq)
+
+    m = models.APIModel()
+    m.provider = "groq"
+    m("Token ghp_abcdefghijklmnopqrstuvwxyz123456 and bob@corp.org")
+
+    assert "bob@corp.org" not in captured["prompt"]
+    assert "ghp_abcdefghijklmnopqrstuvwxyz123456" not in captured["prompt"]
+    assert "[EMAIL]" in captured["prompt"]
+    assert "[KEY]" in captured["prompt"]
