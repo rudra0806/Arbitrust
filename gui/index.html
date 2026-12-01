@@ -1126,19 +1126,46 @@
     }
   });
 
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length) {
-        messages = parsed;
+  async function initApp() {
+    const BOOT_STORAGE_KEY = "arbitrust_server_boot_id";
+    let shouldClear = false;
+    try {
+      const sessResp = await fetch(API_BASE + "/session?_=" + Date.now(), { cache: "no-store" });
+      if (sessResp.ok) {
+        const sess = await sessResp.json();
+        const prevBoot = localStorage.getItem(BOOT_STORAGE_KEY);
+        if (sess && sess.boot_id) {
+          if (prevBoot !== sess.boot_id) {
+            shouldClear = true;
+          }
+          localStorage.setItem(BOOT_STORAGE_KEY, sess.boot_id);
+        }
       }
+    } catch {}
+
+    if (shouldClear) {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("arbitrust_last_result");
+      messages = [];
+    } else {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length) {
+            messages = parsed;
+          }
+        }
+      } catch {}
     }
-  } catch {}
-  renderAllMessages();
-  checkHealth();
-  updateStats();
-  updateHistory();
+
+    renderAllMessages();
+    checkHealth();
+    updateStats();
+    updateHistory();
+  }
+
+  initApp();
 </script>
 </body>
 </html>

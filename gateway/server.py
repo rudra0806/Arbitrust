@@ -3,6 +3,7 @@ FastAPI wrapper around the verifier logic in ask.py. Exposes POST /ask
 so the GUI (or any other tool) can call the router over HTTP.
 """
 import sys
+import uuid
 from io import BytesIO
 from importlib import resources
 from pathlib import Path
@@ -64,7 +65,14 @@ ALLOWED_ORIGINS = [
     "http://localhost:8000",
 ]
 
+BOOT_ID = uuid.uuid4().hex
+
 app = FastAPI(title="Arbitrust")
+
+
+@app.get("/session")
+def get_session():
+    return {"boot_id": BOOT_ID}
 
 app.add_middleware(
     CORSMiddleware,
