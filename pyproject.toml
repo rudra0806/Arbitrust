@@ -2,6 +2,15 @@
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["gateway*", "benchmark*", "scripts*"]
+
+[tool.setuptools.package-data]
+gateway = ["gui/index.html", "gui/logo.png"]
+
 [project]
 name = "arbitrust"
 version = "0.1.0"
@@ -26,6 +35,3 @@ dev = [
 
 [project.scripts]
 arbitrust = "gateway.ask:main"
-
-[tool.setuptools.packages.find]
-include = ["gateway*", "benchmark*", "scripts*"]

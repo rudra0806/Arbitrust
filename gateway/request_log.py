@@ -13,7 +13,18 @@ import sqlite3
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+def _resolve_project_root() -> Path:
+    here = Path(__file__).resolve()
+    for ancestor in here.parents:
+        if (ancestor / "pyproject.toml").is_file() and (ancestor / "gateway").is_dir():
+            return ancestor
+    fallback_repo = Path(r"C:\rudra\you\arbitrust")
+    if fallback_repo.is_dir():
+        return fallback_repo
+    return Path.home() / ".arbitrust"
+
+
+PROJECT_ROOT = _resolve_project_root()
 
 _WARNED = False
 

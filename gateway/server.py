@@ -4,6 +4,7 @@ so the GUI (or any other tool) can call the router over HTTP.
 """
 import sys
 from io import BytesIO
+from importlib import resources
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -17,7 +18,46 @@ from pydantic import BaseModel, ConfigDict
 from gateway.ask import ask
 from gateway.request_log import get_history, get_stats
 
-GUI_INDEX = Path(__file__).resolve().parent.parent / "gui" / "index.html"
+def _resolve_gui_asset(filename: str) -> Path:
+    """Resolve a GUI asset from packaged resources or the source repository."""
+    search_candidates: list[Path] = []
+
+    try:
+        pkg_root = resources.files("gateway")
+        for rel in (("gui", filename), ("..", "gui", filename)):
+            node = pkg_root.joinpath(*rel)
+            if node.is_file():
+                try:
+                    p = Path(node)
+                    if p.exists():
+                        return p
+                except TypeError:
+                    pass
+                cache_dir = Path(resources.os.path.expandvars("%TEMP%")) / "arbitrust_gui_cache"
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                cached = cache_dir / filename
+                cached.write_bytes(node.read_bytes())
+                return cached
+    except (ModuleNotFoundError, TypeError, FileNotFoundError, OSError):
+        pass
+
+    here = Path(__file__).resolve()
+    search_candidates.extend([
+        here.parent / "gui" / filename,
+        here.parent.parent / "gui" / filename,
+        here.parent.parent.parent / "gui" / filename,
+    ])
+
+    for candidate in search_candidates:
+        if candidate.is_file():
+            return candidate
+
+    raise FileNotFoundError(
+        f"GUI asset '{filename}' not found. Searched: " + ", ".join(str(c) for c in search_candidates)
+    )
+
+
+GUI_INDEX = _resolve_gui_asset("index.html")
 
 ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
@@ -36,7 +76,7 @@ app.add_middleware(
 
 @app.get("/", response_class=FileResponse)
 def serve_gui():
-    return FileResponse(GUI_INDEX, media_type="text/html; charset=utf-8")
+    return FileResponse(_resolve_gui_asset("index.html"), media_type="text/html; charset=utf-8")
 
 
 class AskRequest(BaseModel):
@@ -84,7 +124,7 @@ def download_docx(req: DownloadRequest):
 
 @app.get("/logo")
 def serve_logo():
-    logo_path = GUI_INDEX.parent / "logo.png"
+    logo_path = _resolve_gui_asset("logo.png")
     if not logo_path.exists():
         return {"status": "missing"}
     return FileResponse(logo_path, media_type="image/png")
