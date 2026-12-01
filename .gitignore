@@ -11,7 +11,9 @@ __pycache__/
 .pytest_cache/
 test.docx
 *.docx
-arbiter-answer.*
+arbitrust-answer.*
 gateway/*.pkl
 .env.example
 .env.example
+*.db
+arbitrust_log.db

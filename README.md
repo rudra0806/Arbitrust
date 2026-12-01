@@ -1,13 +1,14 @@
-# Arbiter
+# Arbitrust
 
 A local/API routing layer that answers checkable questions with a small local
 model (Ollama, `qwen2.5:1.5b`) when it's confident, and escalates to a
 stronger API model (Groq, `openai/gpt-oss-120b`) only when it isn't — using
 the local model's own self-consistency as the signal, not a trained
-classifier guessing from the question's wording. Named for what it actually
-does: it doesn't guess in advance which questions are hard, it waits for the
-local model to show disagreement with itself, then arbitrates by calling in
-the stronger model only on the cases that need it.
+classifier guessing from the question's wording. The name is *arbiter* +
+*trust*: it doesn't guess in advance which questions are hard, it waits for
+the local model to show disagreement with itself, then arbitrates by calling
+in the stronger model only on the cases that need it, so you can see why a
+local answer was trusted.
 
 **Who this is for:** scripts and applications that call an LLM repeatedly and
 are bounded by a provider's free-tier rate limits (requests per day/minute).
@@ -51,11 +52,13 @@ free, with zero API cost, on the local model alone.
 
 **Note on these numbers:** they were recomputed once, after a round of
 live stress-testing (described in "Known limitations and fixes" below)
-found and fixed four real bugs in the verifier's answer-matching logic.
-The underlying saved model replies were never re-generated — only the
-grading/agreement logic was corrected, then replayed against the existing
-data. See that section for exactly what changed and why this recomputation
-is principled rather than "tuning until the number looked better."
+led to changes in the verifier's answer-matching logic. The underlying
+saved model replies were never re-generated — only the agreement logic
+changed, then was replayed against the existing data, with no new model
+calls and no hand-tuned thresholds. Before this recomputation the same
+splits read 91.0% / 92.0% / 98.0% (dev / test / final). Which individual
+change moved the numbers has **not** been isolated, so treat the shift as
+"after the changes," not as proof that any one fix caused it.
 
 `%Local` varies by split (32–64%) because it adapts to how often the local
 model's answer is both self-consistent *and* grounded in the question's own
@@ -85,6 +88,23 @@ below for why that was a deliberate choice, not an oversight.
 
 ---
 
+## Request log and savings
+
+Every request is logged locally in SQLite (default `arbitrust_log.db` in the
+project root; set `ARBITRUST_DB` to change it): timestamp, which path answered
+(local, API, calculator or error), whether the local samples agreed, latency
+and estimated cost. **Prompt text is not stored** unless you set
+`ARBITRUST_LOG_PROMPTS=1`, and reply text is never stored. The GUI shows a
+small panel with requests handled, the share answered without the API, and
+estimated API cost spent and avoided; the server exposes `GET /stats` and
+`GET /history`.
+
+Costs are **estimates**: they use your `COST_PER_M_IN` / `COST_PER_M_OUT`
+settings and compare against what always-API would have cost. They are not
+billing figures.
+
+---
+
 ## The journey (why the design is this simple)
 
 Several more complex approaches were tried and honestly measured before
@@ -111,9 +131,33 @@ reportable 0.757 AUC and the verifier's final numbers above.
 
 ## Known limitations and fixes (found via live testing)
 
-The benchmark's automated grading caught none of these — all four were
-found by manually asking the live CLI fresh questions after the benchmark
-was already "done," which is exactly why this step mattered.
+The benchmark's automated grading caught none of these — they were found
+by manually asking the live CLI fresh questions after the benchmark was
+already "done," which is exactly why this step mattered. One of the
+findings below (#3) turned out to be a false alarm caused by the test
+setup, and it is recorded here rather than deleted.
+
+**Read #1 and #2 with this caveat:** they were first observed on the live
+CLI path *before* bug #5 was found, when that path sampled at temperature 0
+and its "3 samples" were nearly identical by construction. The wrong
+answers themselves were real, so the calculators below were added.
+
+A later sampling experiment (`scripts/debug_sampling.py`: 5 runs of 3
+samples at temperature 0.7 per prompt, calculators bypassed) gave a more
+mixed picture:
+- Day-of-week and ranking answers **vary a lot** between samples, so the
+  model's errors are only partly consistent. On the ranking-by-age question
+  no run was trusted, and the correct order appeared in only 2 of 15 samples.
+- **Consistent errors still exist.** On the "who finished first" question
+  one run had all 3 samples agree on the same wrong answer.
+- The experiment exposed a **flaw in answer extraction**: when the question
+  contains a number, the extractor could return that restated number (12, 15)
+  as "the answer," so different weekdays counted as agreement. 5 of 10
+  day-of-week runs were wrongly trusted. A fix is tracked in `ROADMAP.md`
+  (item 0b).
+
+The deterministic calculators stay either way: they are instant, free and
+correct by construction.
 
 ### 1. Day-of-week arithmetic
 
@@ -121,11 +165,12 @@ The local model answers questions like *"If today is Wednesday, what day is
 it 12 days from now?"* **confidently wrong, with full 3/3 self-agreement,**
 roughly half the time — it tends to skip straight to an answer for small
 day-counts instead of showing the modular-arithmetic reasoning that, when
-shown, was reliably correct. Since the error is systematic rather than
-random, **self-consistency cannot detect it**.
+shown, was reliably correct. Under the temperature-0 live path
+these wrong answers showed full agreement; with real sampling the answers
+vary (see the caveat above).
 
 Tested: 10 day-offset questions, 5 wrong, all 5 with full agreement and zero
-escalation.
+escalation (temperature-0 live path, see caveat above).
 
 **Fix:** a plain-Python calculator (`try_day_offset_calculator`) detects
 several phrasings of this question type and computes the answer directly,
@@ -135,7 +180,8 @@ bypassing the LLM entirely.
 
 Questions like *"Sam is 34, Priya is 29, Tom is 41, Lily is 37 — list
 youngest to oldest"* or *"who finished first: Alex 12.4s, Beth 11.9s..."*
-failed **3 out of 3 tested, every time with full self-agreement** — in one
+failed **3 out of 3 tested, with full agreement on the temperature-0
+live path** — in one
 case the model's own shown reasoning correctly derived "Beth finished
 before Dana," then named Dana the winner in the very next sentence.
 
@@ -143,18 +189,31 @@ before Dana," then named Dana the winner in the very next sentence.
 extracts (name, value) pairs and the requested sort order, and computes the
 correct ranking directly in Python.
 
-### 3. Numeric hallucination
+### 3. A false alarm: PowerShell removed the dollar amounts
 
-On a multi-step word problem ("account starts at $50, withdraw $80, deposit
-$25, withdraw $10 — final balance?"), the local model sometimes **invented
-entirely different numbers** (1000, 2000, 1000) that never appeared in the
-question, confidently agreeing with itself on an answer built from those
-fabricated inputs.
+During live testing, the bank-account question ("account starts at $50,
+withdraw $80, deposit $25, withdraw $10 — final balance?") produced answers
+built on numbers that never appeared in the question (1000, 2000, 1000),
+and the API model replied that "the specific amounts didn't come through."
+This looked like numeric hallucination and led to a grounding check
+(`is_grounded`) being added.
 
-**Fix:** a grounding check (`is_grounded`) verifies that a reply actually
-references the numbers given in the prompt before counting it toward
-agreement; replies that don't are discarded, forcing escalation if too few
-grounded replies remain.
+The cause was the test command, not the model. In PowerShell, `$50` inside
+double quotes is a variable reference that expands to nothing, so the app
+received a prompt with the amounts removed. Wrapped in single quotes, the
+same question resolved locally with the correct answer (-15), all three
+samples grounded and agreeing. The API model was also behaving sensibly
+when it said the amounts were missing. (A model handed a prompt with the
+numbers stripped made up numbers rather than asking for them, which is a
+real but different observation.)
+
+What this leaves in place: the grounding check remains in the code as
+defensive logic (it discards replies that ignore the numbers the prompt
+gave), but there is no verified case where it changed an outcome on real
+input, and its contribution to the offline benchmark numbers has not been
+isolated. The practical lesson is a usage note: wrap prompts containing `$`
+in single quotes in PowerShell (see Setup). The GUI is unaffected, since it
+sends the text as JSON.
 
 ### 4. False agreement on open-ended, non-numeric answers
 
@@ -169,9 +228,9 @@ an explicit concluding phrase ("boxed", "the answer is", "=", "therefore",
 etc.); otherwise the full reply text is compared, so genuinely different
 open-ended answers correctly disagree and escalate.
 
-### 5. The foundational bug underneath all of the above
+### 5. The live path sampled at temperature 0
 
-While fixing #3, live debugging revealed that `gateway/ask.py`'s CLI/server/
+While investigating #3, live debugging revealed that `gateway/ask.py`'s CLI/server/
 GUI path had been calling the local model with the hardcoded
 `temperature: 0` built for benchmark reproducibility, **not** the
 `temperature: 0.7` the self-consistency design actually requires. This
@@ -190,10 +249,10 @@ deterministic-repeat data. Only the live CLI/server/GUI path had this bug.
 (temperature 0.7), separate from the benchmark-reproducibility `LocalModel`
 (temperature 0) in `gateway/models.py`, which remains unchanged.
 
-### After all five fixes
+### After these changes
 
-- All four answer-matching bugs (#1–#4) were deduplicated: the matching
-  logic now lives in one place and is shared by `gateway/ask.py`,
+- The answer-matching logic was deduplicated: it now lives in
+  `gateway/answer_matching.py` and is shared by `gateway/ask.py`,
   `scripts/eval_verifier.py`, and `scripts/results_summary.py`, rather than
   three separate copies that could drift out of sync.
 - The results table above was recomputed by replaying the existing,
@@ -202,10 +261,11 @@ deterministic-repeat data. Only the live CLI/server/GUI path had this bug.
 - A broader live stress test of 17 additional questions across 7 other
   categories (multi-step money math, geometry, pure logic, unit conversion,
   probability, number sequences, leap years, clock duration) found **17/17
-  correct** even before fixes #2–#5, suggesting these failure modes are a
-  specific, bounded set rather than evidence of general unreliability —
-  though this was never benchmarked at the same scale as the main 481-task
-  set, only live-spot-checked, and other undiscovered failure modes may
+  correct answers**. These ran on the live path before the temperature
+  fix, so they measure the answers the models gave, not the agreement
+  logic. They suggest the failures above are a bounded set rather than
+  general unreliability, but this was never benchmarked at the scale of the
+  main 481-task set, only live-spot-checked, and other failure modes may
   still exist in categories not yet tested this way.
 
 ---
@@ -267,16 +327,17 @@ corrected:
   for a "thinking" model, cutting a reply off at a single `{` character.
   Fixed by raising the limit and treating a `MAX_TOKENS` finish reason as an
   error rather than a gradable (and cacheable) answer.
-- **Nov 20–22, 2026 — live stress-testing round:** found and fixed four
-  real bugs in the verifier's live implementation (ranking failures,
-  numeric hallucination, false agreement on open-ended answers, and a
-  foundational bug where the live CLI/server/GUI path sampled at
-  temperature 0 instead of 0.7, making "3 samples" nearly always
-  deterministic repeats). See "Known limitations and fixes" above for full
-  detail. The `final`-split headline result changed from 98.0%/46% local to
-  **100.0%/32% local** as a direct result of replaying the existing,
-  correctly-sampled benchmark data through the corrected matching logic —
-  no new model calls, no hand-tuned thresholds.
+- **Nov 20–22, 2026 — live stress-testing round:** found ranking failures
+  (fixed with a deterministic calculator), false agreement on open-ended
+  answers (fixed by requiring a concluding marker before trusting a short
+  extracted answer), and that the live CLI/server/GUI path sampled at
+  temperature 0 instead of 0.7, making its "3 samples" nearly identical
+  (fixed). An apparent numeric-hallucination bug turned out to be a
+  PowerShell quoting artifact (see #3). The `final`-split result moved from
+  98.0%/46% local to **100.0%/32% local** after the matching logic changed
+  and the existing, correctly-sampled benchmark data was replayed — no new
+  model calls, no hand-tuned thresholds, and the responsible change has not
+  been isolated.
 
 ---
 
@@ -304,14 +365,26 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1      # Windows PowerShell
 
 pip install -r requirements.txt
-pip install fastapi uvicorn
+pip install -r requirements-dev.txt   # only needed to run pytest
 ```
+`requirements.txt` has everything the app itself needs, including `fastapi`,
+`uvicorn` and `python-docx`. `requirements-dev.txt` adds `httpx2`, which
+Starlette's test client requires but the app does not. This split was found
+by a fresh-clone test on 29 Nov 2026 (see `ROADMAP.md`), after an older
+install had `fastapi`/`uvicorn`/`python-docx` installed by hand and never
+written down.
 
 ### 4. Use it
 
 **Command line, one question at a time:**
 ```
 python gateway/ask.py "What is 17 times 23?"
+```
+**PowerShell users:** if your prompt contains a dollar sign, wrap it in
+*single* quotes. In double quotes PowerShell expands `$50` to nothing before
+Arbitrust ever sees it:
+```
+python gateway/ask.py 'A shirt costs $40 and is 25% off. What is the price?'
 ```
 
 **As a local HTTP service:**
@@ -366,7 +439,9 @@ gateway/
   answer_matching.py      # shared extract_candidate_answer / is_grounded /
                            #   extract_numbers, used by ask.py AND the eval
                            #   scripts, so there's one source of truth
-  server.py                # FastAPI wrapper around ask.py (+ /download)
+  server.py                # FastAPI wrapper around ask.py (+ /download,
+                           #   /stats, /history)
+  request_log.py          # SQLite request log and savings stats
   models.py                 # LocalModel / APIModel, retries, redaction
   router.py                  # v1 rule-based router (retired, kept for history)
   router_model*.pkl           # v2/v3 trained classifier (not used in final design)
@@ -385,6 +460,8 @@ scripts/
   results_summary.py
   debug_grounding.py      # inspect the 3 live samples for one prompt
   debug_live_loop.py      # run ask()'s real decision logic N times in a row
+  debug_sampling.py       # run the sampled model N times on one prompt
+ROADMAP.md                # plan and open items
 results/                  # saved model outputs, one file per run
 ```
 
@@ -394,16 +471,19 @@ results/                  # saved model outputs, one file per run
 
 - Validated only for checkable-answer tasks, not general chat or document
   generation.
-- Self-consistency cannot catch systematic (non-random) reasoning errors —
-  two instances found and patched with deterministic calculators (day-of-
-  week, ranking); others may exist in categories not yet stress-tested.
+- Two kinds of question (day-of-week offsets, ranking by number) produced
+  wrong answers on the live path and are now handled by deterministic
+  calculators. With real sampling the model's answers on them vary, but
+  consistent wrong answers still occur, and an answer-extraction flaw found
+  in that experiment is being fixed (see `ROADMAP.md`). Other failure modes
+  may exist in categories not yet stress-tested.
 - The `final` split (50 tasks) is small; its 100.0% figure, while honestly
   measured and recomputed only after genuine bug fixes (not hand-tuning),
   carries real sampling noise at that size and should not be read as "this
   will never make a mistake."
-- The grounding check (#3 above) looks for the prompt's own numbers in the
-  reply; it has not been stress-tested against every possible phrasing of
-  "the model ignored the given numbers," so it may miss subtler cases.
+- The grounding check has no verified case where it changed an outcome on
+  real input (the incident that motivated it was a quoting artifact, #3),
+  and its effect on the offline benchmark numbers has not been isolated.
 - Latency for a locally-resolved answer is roughly 3× a single model call
   (three samples), typically 10–25 seconds on modest CPU hardware — a
   deliberate trade of speed for the free, unlimited local tier's
