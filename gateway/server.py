@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from gateway.ask import ask
-from gateway.request_log import get_history, get_stats
+from gateway.request_log import get_history, clear_history, get_stats
 
 def _resolve_gui_asset(filename: str) -> Path:
     """Resolve a GUI asset from packaged resources or the source repository."""
@@ -152,3 +152,9 @@ def stats(days: int | None = None):
 def history(limit: int = 20):
     limit = min(max(1, limit), 100)
     return get_history(limit=limit)
+
+
+@app.post("/history/reset")
+def reset_history_endpoint():
+    deleted = clear_history()
+    return {"deleted": deleted, "stats": get_stats(), "history": []}

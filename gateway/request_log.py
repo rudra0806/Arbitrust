@@ -257,3 +257,22 @@ def get_history(limit: int = 20, db_path: Path | str | None = None) -> list[dict
             sys.stderr.write(f"Warning: Arbitrust history retrieval failed: {exc}\n")
             _WARNED = True
         return []
+
+
+def clear_history(db_path: Path | str | None = None) -> int:
+    """Delete all logged requests from the SQLite database and return deleted row count."""
+    path = Path(db_path) if db_path is not None else get_db_path()
+    if not path.exists():
+        return 0
+    try:
+        with _get_connection(path) as conn:
+            _init_db(conn)
+            cur = conn.execute("DELETE FROM requests")
+            conn.commit()
+            return cur.rowcount or 0
+    except Exception as exc:
+        global _WARNED
+        if not _WARNED:
+            sys.stderr.write(f"Warning: Arbitrust history reset failed: {exc}\n")
+            _WARNED = True
+        return 0

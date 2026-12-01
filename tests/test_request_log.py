@@ -308,3 +308,36 @@ class TestServerEndpoints:
             assert data["answer"] == "Tuesday"
             assert data["source"] == "calculator"
             assert data["samples_agreed"] is None
+
+
+def test_clear_history_removes_rows_and_resets_stats(tmp_path):
+    import gateway.request_log as rl
+
+    db_file = tmp_path / "reset_test.db"
+    rl.log_request(
+        source="local",
+        latency_s=0.12,
+        prompt="what is 2+2",
+        samples_agreed=True,
+        api_cost_usd=0.0,
+        est_avoided_usd=0.0005,
+        db_path=db_file,
+    )
+    rl.log_request(
+        source="api",
+        latency_s=1.45,
+        prompt="explain compiler passes",
+        samples_agreed=None,
+        api_cost_usd=0.002,
+        est_avoided_usd=0.0,
+        db_path=db_file,
+    )
+
+    assert rl.get_stats(db_path=db_file)["total_requests"] == 2
+    assert len(rl.get_history(limit=10, db_path=db_file)) == 2
+
+    deleted = rl.clear_history(db_path=db_file)
+    assert deleted == 2
+    assert rl.get_stats(db_path=db_file)["total_requests"] == 0
+    assert rl.get_stats(db_path=db_file)["pct_without_api"] == 0.0
+    assert rl.get_history(limit=10, db_path=db_file) == []

@@ -607,6 +607,64 @@
     visibility: visible !important;
     opacity: 1 !important;
   }
+
+    /* Exact UI scale + wider side-panel + Recent Activity dropdown */
+    html { font-size: 17.5px; }
+    .header { padding: 14px 24px; }
+    .brand-name { font-size: 1.15rem; }
+    .status-chip, .hdr-btn { font-size: 0.85rem; padding: 7px 13px; }
+    .stream-inner { max-width: 920px; padding: 28px 24px; gap: 18px; }
+    .user-bubble, .bot-card { font-size: 1rem; line-height: 1.65; }
+    .user-bubble { padding: 13px 18px; }
+    .composer-area { padding: 14px 24px 20px; }
+    .composer-box { max-width: 920px; }
+    #promptInput { font-size: 1rem; padding: 14px 16px; min-height: 50px; }
+    #askBtn { width: 42px; height: 42px; }
+    .side-panel { width: 390px !important; min-width: 390px !important; padding: 18px; gap: 18px; }
+    .hero-stat-value { font-size: 1.7rem; }
+    .mini-stat-val { font-size: 1.05rem; }
+    .log-row { font-size: 0.82rem; padding: 9px 11px; }
+
+    details.activity-dropdown > summary.panel-sec-head {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    details.activity-dropdown > summary.panel-sec-head::-webkit-details-marker {
+      display: none;
+    }
+    .activity-summary-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .activity-caret {
+      font-size: 0.85rem;
+      transition: transform 0.15s ease;
+    }
+    details.activity-dropdown:not([open]) .activity-caret {
+      transform: rotate(-90deg);
+    }
+    details.activity-dropdown > .log-list {
+      margin-top: 8px;
+    }
+
+    .reset-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .reset-btn:hover {
+      color: var(--text);
+      border-color: var(--text-muted);
+    }
 </style>
 </head>
 <body>
@@ -707,13 +765,19 @@
     </div>
 
     <div>
-      <div class="panel-sec-head">
-        <span>Recent Activity</span>
-        <span class="mono" id="historyCount">0</span>
-      </div>
-      <div class="log-list" id="historyList">
-        <div class="log-row" style="color: var(--text-muted);">No requests yet.</div>
-      </div>
+      <details class="activity-dropdown" open>
+        <summary class="panel-sec-head">
+          <span>Recent Activity</span>
+          <span class="activity-summary-right">
+            <button type="button" class="reset-btn" id="resetHistoryBtn" onclick="event.preventDefault(); event.stopPropagation(); resetHistory();">Reset</button>
+            <span class="mono" id="historyCount">0</span>
+            <span class="activity-caret" aria-hidden="true">&#9662;</span>
+          </span>
+        </summary>
+        <div class="log-list" id="historyList">
+          <div class="log-row" style="color: var(--text-muted);">No requests yet.</div>
+        </div>
+      </details>
     </div>
   </aside>
 
@@ -1166,6 +1230,20 @@
   }
 
   initApp();
+
+  async function resetHistory() {
+    try {
+      const res = await fetch(`${API_BASE}/history/reset`, { method: "POST" });
+      if (!res.ok) return;
+      if (typeof refreshStatsAndHistory === "function") {
+        await refreshStatsAndHistory();
+      } else {
+        location.reload();
+      }
+    } catch (e) {
+      console.error("Failed to reset history:", e);
+    }
+  }
 </script>
 </body>
 </html>
