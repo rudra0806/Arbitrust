@@ -7,6 +7,7 @@ import uuid
 from io import BytesIO
 from importlib import resources
 from pathlib import Path
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -25,7 +26,7 @@ def _resolve_gui_asset(filename: str) -> Path:
 
     try:
         pkg_root = resources.files("gateway")
-        for rel in (("gui", filename), ("..", "gui", filename)):
+        for rel in (("gui", filename),):
             node = pkg_root.joinpath(*rel)
             if node.is_file():
                 try:
@@ -34,7 +35,7 @@ def _resolve_gui_asset(filename: str) -> Path:
                         return p
                 except TypeError:
                     pass
-                cache_dir = Path(resources.os.path.expandvars("%TEMP%")) / "arbitrust_gui_cache"
+                cache_dir = Path(tempfile.gettempdir()) / "arbitrust_gui_cache"
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 cached = cache_dir / filename
                 cached.write_bytes(node.read_bytes())
@@ -58,7 +59,6 @@ def _resolve_gui_asset(filename: str) -> Path:
     )
 
 
-GUI_INDEX = _resolve_gui_asset("index.html")
 
 ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
@@ -84,7 +84,11 @@ app.add_middleware(
 
 @app.get("/", response_class=FileResponse)
 def serve_gui():
-    return FileResponse(_resolve_gui_asset("index.html"), media_type="text/html; charset=utf-8")
+    return FileResponse(
+        _resolve_gui_asset("index.html"),
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 
 class AskRequest(BaseModel):

@@ -18,9 +18,6 @@ def _resolve_project_root() -> Path:
     for ancestor in here.parents:
         if (ancestor / "pyproject.toml").is_file() and (ancestor / "gateway").is_dir():
             return ancestor
-    fallback_repo = Path(r"C:\rudra\you\arbitrust")
-    if fallback_repo.is_dir():
-        return fallback_repo
     return Path.home() / ".arbitrust"
 
 
