@@ -17,6 +17,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from gateway.ask import (
     ask,
     try_ranking_calculator,
+    try_percentage_calculator,
+    try_unit_conversion_calculator,
     is_grounded,
     extract_numbers,
     extract_candidate_answer,
@@ -601,3 +603,61 @@ class TestConfidenceMetadata:
             assert direct_api["agreed_count"] == 0
             assert direct_api["total_samples"] == 0
             assert direct_api["confidence"] == 0.0
+
+
+class TestPercentageAndUnitConversionCalculators:
+    def test_percentage_and_discount_calculations(self):
+        assert try_percentage_calculator("What is 15% of 200?") == "30"
+        assert try_percentage_calculator("What is 15% of $200?") == "$30"
+        assert try_percentage_calculator("Increase 200 by 15%") == "230"
+        assert try_percentage_calculator("What is 100 decreased by 35%?") == "65"
+        assert try_percentage_calculator("A jacket costs $80 and is 25% off. What is the final price?") == "$60"
+        assert try_percentage_calculator("How much do you save with a 25% discount on $80?") == "$20"
+        assert try_percentage_calculator("50 is what percent of 200?") == "25%"
+        assert try_percentage_calculator("What is the percentage increase from 80 to 100?") == "25%"
+        assert try_percentage_calculator("What is the percentage decrease from 100 to 75?") == "25%"
+        # Ambiguous / multi-step falls back to None
+        assert try_percentage_calculator("If a $100 item is 20% off and then 10% tax is added?") is None
+        assert try_percentage_calculator("What is 25% of 80 plus 10?") is None
+
+    def test_unit_conversion_calculations(self):
+        assert try_unit_conversion_calculator("Convert 5 km to meters") == "5000 meters"
+        assert try_unit_conversion_calculator("What is 10 inches in cm?") == "25.4 cm"
+        assert try_unit_conversion_calculator("How many grams in 2.5 kg?") == "2500 grams"
+        assert try_unit_conversion_calculator("Convert 100°C to Fahrenheit") == "212 °F"
+        assert try_unit_conversion_calculator("32 degrees Fahrenheit in Celsius") == "0 °C"
+        assert try_unit_conversion_calculator("Convert 100 C to Kelvin") == "373.15 K"
+        assert try_unit_conversion_calculator("How many seconds are in 1.5 hours?") == "5400 seconds"
+        assert try_unit_conversion_calculator("Convert 60 mph to km/h") == "96.56064 km/h"
+        # Incompatible or non-conversion prompts return None
+        assert try_unit_conversion_calculator("Convert 5 meters to kilograms") is None
+        assert try_unit_conversion_calculator("5 miles in 2 hours") is None
+
+    def test_ask_routes_percentage_and_unit_conversion_with_confidence_and_cache(self):
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            pct_res = ask("A shirt costs $80 and is 25% off. What is the final price?", verbose=False)
+            assert pct_res["source"] == "calculator"
+            assert pct_res["answer"] == "$60"
+            assert pct_res["confidence"] == 1.0
+            assert pct_res["cached"] is False
+
+            pct_cached = ask("a shirt costs $80 and is 25% off. what is the final price?", verbose=False)
+            assert pct_cached["source"] == "calculator"
+            assert pct_cached["answer"] == "$60"
+            assert pct_cached["confidence"] == 1.0
+            assert pct_cached["cached"] is True
+
+            unit_res = ask("Convert 100°C to Fahrenheit", verbose=False)
+            assert unit_res["source"] == "calculator"
+            assert unit_res["answer"] == "212 °F"
+            assert unit_res["confidence"] == 1.0
+            assert unit_res["cached"] is False
+
+            unit_cached = ask("convert 100°c to fahrenheit", verbose=False)
+            assert unit_cached["source"] == "calculator"
+            assert unit_cached["answer"] == "212 °F"
+            assert unit_cached["confidence"] == 1.0
+            assert unit_cached["cached"] is True
+
+            mock_local_cls.assert_not_called()
+            mock_api_cls.assert_not_called()

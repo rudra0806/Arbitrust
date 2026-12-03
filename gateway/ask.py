@@ -238,6 +238,324 @@ def try_ranking_calculator(prompt: str):
 
 
 # ---------------------------------------------------------------------------
+# Deterministic percentage/discount and unit-conversion calculators
+# ---------------------------------------------------------------------------
+
+def _format_calc_number(val: float, currency_symbol: str = "") -> str:
+    """Format a deterministic calculator number cleanly without float artifacts."""
+    rounded_int = round(val)
+    if abs(val - rounded_int) < 1e-9:
+        num_str = str(int(rounded_int))
+    elif currency_symbol:
+        if abs(val * 100 - round(val * 100)) < 1e-6:
+            num_str = f"{val:.2f}"
+        else:
+            num_str = f"{round(val, 4):g}"
+    else:
+        rounded = round(val, 6)
+        num_str = f"{rounded:.6f}".rstrip("0").rstrip(".")
+        if num_str == "-0":
+            num_str = "0"
+    return f"{currency_symbol}{num_str}"
+
+
+_PCT_TOKEN_RE = re.compile(r"(-?\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b)", re.IGNORECASE)
+_NUM_TOKEN_RE = re.compile(r"(\$?)\s*(-?\d[\d,]*(?:\.\d+)?)")
+
+_WHAT_PCT_OF_RE = re.compile(
+    r"(?:what\s+percent(?:age)?\s+of\s+(\$?\s*-?\d[\d,]*(?:\.\d+)?)\s+is\s+(\$?\s*-?\d[\d,]*(?:\.\d+)?)"
+    r"|(\$?\s*-?\d[\d,]*(?:\.\d+)?)\s+is\s+what\s+percent(?:age)?\s+of\s+(\$?\s*-?\d[\d,]*(?:\.\d+)?))",
+    re.IGNORECASE,
+)
+_PCT_CHANGE_RE = re.compile(
+    r"(?:percent(?:age)?\s+(change|increase|decrease))\s+from\s+(\$?\s*-?\d[\d,]*(?:\.\d+)?)\s+to\s+(\$?\s*-?\d[\d,]*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_SAVINGS_INTENT_RE = re.compile(
+    r"\b(?:save|saved|savings|discount\s+amount|amount\s+(?:saved|off))\b",
+    re.IGNORECASE,
+)
+_FINAL_PRICE_INTENT_RE = re.compile(
+    r"\b(?:final|sale|discounted|new|pay|total|after)\b",
+    re.IGNORECASE,
+)
+_DECREASE_INTENT_RE = re.compile(
+    r"\b(?:off|discount(?:ed)?|decrease(?:d)?|reduce(?:d)?|minus|less|lower(?:ed)?)\b",
+    re.IGNORECASE,
+)
+_INCREASE_INTENT_RE = re.compile(
+    r"\b(?:increase(?:d)?|plus|add(?:ed)?|markup|tax|tip|raise(?:d)?|more|higher)\b",
+    re.IGNORECASE,
+)
+_OF_INTENT_RE = re.compile(
+    r"(-?\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b)\s+of\s+(\$?\s*-?\d[\d,]*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def _parse_num_token(raw: str) -> tuple[float, str]:
+    s = raw.strip()
+    currency = "$" if s.startswith("$") else ""
+    val = float(s.lstrip("$").replace(",", "").strip())
+    return val, currency
+
+
+def try_percentage_calculator(prompt: str):
+    """Deterministically solve clear percentage, discount, and percent-change prompts."""
+    if not prompt or len(prompt) > 300:
+        return None
+
+    m_what = _WHAT_PCT_OF_RE.search(prompt)
+    if m_what and not _PCT_TOKEN_RE.search(prompt):
+        if m_what.group(1) is not None:
+            whole, _ = _parse_num_token(m_what.group(1))
+            part, _ = _parse_num_token(m_what.group(2))
+        else:
+            part, _ = _parse_num_token(m_what.group(3))
+            whole, _ = _parse_num_token(m_what.group(4))
+        if whole == 0:
+            return None
+        return f"{_format_calc_number((part / whole) * 100.0)}%"
+
+    m_chg = _PCT_CHANGE_RE.search(prompt)
+    if m_chg and not _PCT_TOKEN_RE.search(prompt):
+        kind = m_chg.group(1).lower()
+        old_val, _ = _parse_num_token(m_chg.group(2))
+        new_val, _ = _parse_num_token(m_chg.group(3))
+        if old_val == 0:
+            return None
+        pct_change = ((new_val - old_val) / old_val) * 100.0
+        if kind == "decrease":
+            pct_change = -pct_change
+        return f"{_format_calc_number(pct_change)}%"
+
+    pct_matches = list(_PCT_TOKEN_RE.finditer(prompt))
+    if len(pct_matches) != 1:
+        return None
+
+    pct_match = pct_matches[0]
+    pct = float(pct_match.group(1).replace(",", ""))
+
+    # Extract remaining numbers outside the percentage token; require exactly one base number
+    remainder = prompt[:pct_match.start()] + " " + prompt[pct_match.end():]
+    base_matches = list(_NUM_TOKEN_RE.finditer(remainder))
+    if len(base_matches) != 1:
+        return None
+
+    currency = base_matches[0].group(1)
+    base = float(base_matches[0].group(2).replace(",", ""))
+
+    has_dec = bool(_DECREASE_INTENT_RE.search(prompt))
+    has_inc = bool(_INCREASE_INTENT_RE.search(prompt))
+    has_of = bool(_OF_INTENT_RE.search(prompt))
+
+    if has_dec and not has_inc:
+        if _SAVINGS_INTENT_RE.search(prompt) and not _FINAL_PRICE_INTENT_RE.search(prompt):
+            result = base * (pct / 100.0)
+        else:
+            result = base * (1.0 - pct / 100.0)
+        return _format_calc_number(result, currency)
+
+    if has_inc and not has_dec:
+        result = base * (1.0 + pct / 100.0)
+        return _format_calc_number(result, currency)
+
+    if has_of and not has_dec and not has_inc:
+        result = base * (pct / 100.0)
+        return _format_calc_number(result, currency)
+
+    return None
+
+
+# Unit conversion definitions: alias -> (category, factor_to_base_or_none, display_unit)
+_UNIT_DEFS: dict[str, tuple[str, float | None, str]] = {
+    # Length (base: meter)
+    "kilometers": ("length", 1000.0, "km"),
+    "kilometres": ("length", 1000.0, "km"),
+    "kilometer": ("length", 1000.0, "km"),
+    "kilometre": ("length", 1000.0, "km"),
+    "km": ("length", 1000.0, "km"),
+    "meters": ("length", 1.0, "meters"),
+    "metres": ("length", 1.0, "meters"),
+    "meter": ("length", 1.0, "meters"),
+    "metre": ("length", 1.0, "meters"),
+    "m": ("length", 1.0, "m"),
+    "centimeters": ("length", 0.01, "cm"),
+    "centimetres": ("length", 0.01, "cm"),
+    "centimeter": ("length", 0.01, "cm"),
+    "centimetre": ("length", 0.01, "cm"),
+    "cm": ("length", 0.01, "cm"),
+    "millimeters": ("length", 0.001, "mm"),
+    "millimetres": ("length", 0.001, "mm"),
+    "millimeter": ("length", 0.001, "mm"),
+    "millimetre": ("length", 0.001, "mm"),
+    "mm": ("length", 0.001, "mm"),
+    "miles": ("length", 1609.344, "miles"),
+    "mile": ("length", 1609.344, "miles"),
+    "mi": ("length", 1609.344, "miles"),
+    "yards": ("length", 0.9144, "yards"),
+    "yard": ("length", 0.9144, "yards"),
+    "yd": ("length", 0.9144, "yards"),
+    "feet": ("length", 0.3048, "feet"),
+    "foot": ("length", 0.3048, "feet"),
+    "ft": ("length", 0.3048, "ft"),
+    "inches": ("length", 0.0254, "inches"),
+    "inch": ("length", 0.0254, "inches"),
+    "in": ("length", 0.0254, "inches"),
+    # Mass / Weight (base: gram)
+    "kilograms": ("mass", 1000.0, "kg"),
+    "kilogram": ("mass", 1000.0, "kg"),
+    "kilos": ("mass", 1000.0, "kg"),
+    "kilo": ("mass", 1000.0, "kg"),
+    "kg": ("mass", 1000.0, "kg"),
+    "grams": ("mass", 1.0, "grams"),
+    "gram": ("mass", 1.0, "grams"),
+    "g": ("mass", 1.0, "g"),
+    "milligrams": ("mass", 0.001, "mg"),
+    "milligram": ("mass", 0.001, "mg"),
+    "mg": ("mass", 0.001, "mg"),
+    "pounds": ("mass", 453.59237, "lbs"),
+    "pound": ("mass", 453.59237, "lbs"),
+    "lbs": ("mass", 453.59237, "lbs"),
+    "lb": ("mass", 453.59237, "lbs"),
+    "ounces": ("mass", 28.349523125, "oz"),
+    "ounce": ("mass", 28.349523125, "oz"),
+    "oz": ("mass", 28.349523125, "oz"),
+    "metric tons": ("mass", 1_000_000.0, "tonnes"),
+    "metric ton": ("mass", 1_000_000.0, "tonnes"),
+    "tonnes": ("mass", 1_000_000.0, "tonnes"),
+    "tonne": ("mass", 1_000_000.0, "tonnes"),
+    # Temperature (affine)
+    "celsius": ("temp", None, "°C"),
+    "centigrade": ("temp", None, "°C"),
+    "c": ("temp", None, "°C"),
+    "fahrenheit": ("temp", None, "°F"),
+    "f": ("temp", None, "°F"),
+    "kelvin": ("temp", None, "K"),
+    "k": ("temp", None, "K"),
+    # Time (base: second)
+    "milliseconds": ("time", 0.001, "ms"),
+    "millisecond": ("time", 0.001, "ms"),
+    "ms": ("time", 0.001, "ms"),
+    "seconds": ("time", 1.0, "seconds"),
+    "second": ("time", 1.0, "seconds"),
+    "secs": ("time", 1.0, "seconds"),
+    "sec": ("time", 1.0, "seconds"),
+    "s": ("time", 1.0, "seconds"),
+    "minutes": ("time", 60.0, "minutes"),
+    "minute": ("time", 60.0, "minutes"),
+    "mins": ("time", 60.0, "minutes"),
+    "min": ("time", 60.0, "minutes"),
+    "hours": ("time", 3600.0, "hours"),
+    "hour": ("time", 3600.0, "hours"),
+    "hrs": ("time", 3600.0, "hours"),
+    "hr": ("time", 3600.0, "hours"),
+    "h": ("time", 3600.0, "hours"),
+    "days": ("time", 86400.0, "days"),
+    "day": ("time", 86400.0, "days"),
+    "d": ("time", 86400.0, "days"),
+    "weeks": ("time", 604800.0, "weeks"),
+    "week": ("time", 604800.0, "weeks"),
+    "wks": ("time", 604800.0, "weeks"),
+    "wk": ("time", 604800.0, "weeks"),
+    # Speed (base: m/s)
+    "meters per second": ("speed", 1.0, "m/s"),
+    "metres per second": ("speed", 1.0, "m/s"),
+    "m/s": ("speed", 1.0, "m/s"),
+    "mps": ("speed", 1.0, "m/s"),
+    "kilometers per hour": ("speed", 1.0 / 3.6, "km/h"),
+    "kilometres per hour": ("speed", 1.0 / 3.6, "km/h"),
+    "km/h": ("speed", 1.0 / 3.6, "km/h"),
+    "kph": ("speed", 1.0 / 3.6, "km/h"),
+    "kmh": ("speed", 1.0 / 3.6, "km/h"),
+    "miles per hour": ("speed", 1609.344 / 3600.0, "mph"),
+    "mph": ("speed", 1609.344 / 3600.0, "mph"),
+    "feet per second": ("speed", 0.3048, "ft/s"),
+    "ft/s": ("speed", 0.3048, "ft/s"),
+    "fps": ("speed", 0.3048, "ft/s"),
+    "knots": ("speed", 1852.0 / 3600.0, "knots"),
+    "knot": ("speed", 1852.0 / 3600.0, "knots"),
+    "kts": ("speed", 1852.0 / 3600.0, "knots"),
+    "kt": ("speed", 1852.0 / 3600.0, "knots"),
+}
+
+_UNIT_ALT = "|".join(re.escape(u) for u in sorted(_UNIT_DEFS.keys(), key=len, reverse=True))
+_UNIT_TOKEN = rf"(?:(?:°\s*|degrees?\s+)?(?:{_UNIT_ALT}))(?=\b|[^a-zA-Z])"
+_CONVERT_FORWARD_RE = re.compile(
+    rf"(?:\bconvert\s+|\bwhat\s+is\s+)?(-?\d[\d,]*(?:\.\d+)?)\s*({_UNIT_TOKEN})\s+(?:to|into|in)\s+({_UNIT_TOKEN})",
+    re.IGNORECASE,
+)
+_CONVERT_HOW_MANY_RE = re.compile(
+    rf"\bhow\s+many\s+({_UNIT_TOKEN})\s+(?:are\s+)?in\s+(-?\d[\d,]*(?:\.\d+)?)\s*({_UNIT_TOKEN})",
+    re.IGNORECASE,
+)
+
+
+def _normalize_unit_key(raw_unit: str) -> str:
+    cleaned = re.sub(r"^(?:°\s*|degrees?\s+)", "", raw_unit.strip(), flags=re.IGNORECASE)
+    return " ".join(cleaned.lower().split())
+
+
+def _convert_temperature(val: float, src_display: str, dst_display: str) -> float:
+    if src_display == dst_display:
+        return val
+    if src_display == "°C":
+        celsius = val
+    elif src_display == "°F":
+        celsius = (val - 32.0) * 5.0 / 9.0
+    else:
+        celsius = val - 273.15
+
+    if dst_display == "°C":
+        return celsius
+    elif dst_display == "°F":
+        return celsius * 9.0 / 5.0 + 32.0
+    return celsius + 273.15
+
+
+def try_unit_conversion_calculator(prompt: str):
+    """Deterministically convert length, mass, temperature, time, or speed units."""
+    if not prompt or len(prompt) > 250:
+        return None
+
+    m_fwd = _CONVERT_FORWARD_RE.search(prompt)
+    m_hm = _CONVERT_HOW_MANY_RE.search(prompt)
+
+    if m_hm:
+        raw_val = m_hm.group(2)
+        raw_src = m_hm.group(3)
+        raw_dst = m_hm.group(1)
+    elif m_fwd:
+        raw_val = m_fwd.group(1)
+        raw_src = m_fwd.group(2)
+        raw_dst = m_fwd.group(3)
+    else:
+        return None
+
+    src_key = _normalize_unit_key(raw_src)
+    dst_key = _normalize_unit_key(raw_dst)
+    if src_key not in _UNIT_DEFS or dst_key not in _UNIT_DEFS:
+        return None
+
+    src_cat, src_factor, src_display = _UNIT_DEFS[src_key]
+    dst_cat, dst_factor, dst_display = _UNIT_DEFS[dst_key]
+    if src_cat != dst_cat:
+        return None
+
+    # Avoid converting multi-number compound prompts
+    if len(re.findall(r"-?\d[\d,]*(?:\.\d+)?", prompt)) != 1:
+        return None
+
+    val = float(raw_val.replace(",", ""))
+    if src_cat == "temp":
+        converted = _convert_temperature(val, src_display, dst_display)
+    else:
+        converted = val * (src_factor / dst_factor)
+
+    return f"{_format_calc_number(converted)} {dst_display}"
+
+
+# ---------------------------------------------------------------------------
 # Answer matching and grounding logic (moved to shared module gateway.answer_matching)
 # ---------------------------------------------------------------------------
 from gateway.answer_matching import (
@@ -285,10 +603,12 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
             "cached": True,
         }
 
-    # Deterministic calculators (day-offset, ranking)
+    # Deterministic calculators (day-offset, ranking, percentage, unit conversion)
     for calc_name, calc_fn in (
         ("day-offset", try_day_offset_calculator),
         ("ranking", try_ranking_calculator),
+        ("percentage", try_percentage_calculator),
+        ("unit-conversion", try_unit_conversion_calculator),
     ):
         calc_answer = calc_fn(prompt)
         if calc_answer is not None:
