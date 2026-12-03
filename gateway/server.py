@@ -100,6 +100,9 @@ class AskResponse(BaseModel):
     answer: str
     source: str
     samples_agreed: bool | None
+    agreed_count: int | None = None
+    total_samples: int | None = None
+    confidence: float | None = None
 
 
 @app.post("/ask", response_model=AskResponse)

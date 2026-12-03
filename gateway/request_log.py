@@ -98,11 +98,24 @@ def _init_db(conn: sqlite3.Connection) -> None:
             answer TEXT NOT NULL,
             source TEXT NOT NULL,
             samples_agreed INTEGER,
+            agreed_count INTEGER,
+            total_samples INTEGER,
+            confidence REAL,
             est_avoided_usd REAL NOT NULL DEFAULT 0.0,
             created_at TEXT NOT NULL
         )
         """
     )
+    existing_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(answer_cache)").fetchall()
+    }
+    if "agreed_count" not in existing_cols:
+        conn.execute("ALTER TABLE answer_cache ADD COLUMN agreed_count INTEGER")
+    if "total_samples" not in existing_cols:
+        conn.execute("ALTER TABLE answer_cache ADD COLUMN total_samples INTEGER")
+    if "confidence" not in existing_cols:
+        conn.execute("ALTER TABLE answer_cache ADD COLUMN confidence REAL")
     conn.commit()
 
 
@@ -289,7 +302,7 @@ def get_cached_answer(prompt: str, db_path: Path | str | None = None) -> dict | 
             _init_db(conn)
             row = conn.execute(
                 """
-                SELECT answer, source, samples_agreed, est_avoided_usd
+                SELECT answer, source, samples_agreed, agreed_count, total_samples, confidence, est_avoided_usd
                 FROM answer_cache
                 WHERE normalized_prompt = ?
                 """,
@@ -301,6 +314,9 @@ def get_cached_answer(prompt: str, db_path: Path | str | None = None) -> dict | 
                 "answer": row["answer"],
                 "source": row["source"],
                 "samples_agreed": bool(row["samples_agreed"]) if row["samples_agreed"] is not None else None,
+                "agreed_count": row["agreed_count"],
+                "total_samples": row["total_samples"],
+                "confidence": float(row["confidence"]) if row["confidence"] is not None else (1.0 if row["source"] == "calculator" else None),
                 "est_avoided_usd": float(row["est_avoided_usd"] or 0.0),
             }
     except Exception as exc:
@@ -315,6 +331,9 @@ def cache_answer(
     answer: str,
     source: str,
     samples_agreed: bool | None = None,
+    agreed_count: int | None = None,
+    total_samples: int | None = None,
+    confidence: float | None = None,
     est_avoided_usd: float = 0.0,
     db_path: Path | str | None = None,
 ) -> None:
@@ -332,10 +351,21 @@ def cache_answer(
             conn.execute(
                 """
                 INSERT OR REPLACE INTO answer_cache (
-                    normalized_prompt, answer, source, samples_agreed, est_avoided_usd, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    normalized_prompt, answer, source, samples_agreed,
+                    agreed_count, total_samples, confidence, est_avoided_usd, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (norm, answer, source, agreed_int, float(est_avoided_usd or 0.0), created_at),
+                (
+                    norm,
+                    answer,
+                    source,
+                    agreed_int,
+                    agreed_count,
+                    total_samples,
+                    float(confidence) if confidence is not None else None,
+                    float(est_avoided_usd or 0.0),
+                    created_at,
+                ),
             )
             conn.commit()
     except Exception as exc:

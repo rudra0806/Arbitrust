@@ -510,3 +510,94 @@ class TestExactQuestionCache:
             after_reset_endpoint = ask("What is 2 + 2?", verbose=False)
             assert after_reset_endpoint["cached"] is False
             assert mock_local.call_count == 9
+
+
+class TestConfidenceMetadata:
+    def test_calculator_confidence_is_one(self):
+        res = ask("If today is Monday, what day is it 3 days from now?", verbose=False, log=False)
+        assert res["source"] == "calculator"
+        assert res["agreed_count"] is None
+        assert res["total_samples"] is None
+        assert res["confidence"] == 1.0
+
+        cached_res = ask("if today is monday, what day is it 3 days from now?", verbose=False, log=False)
+        assert cached_res["cached"] is True
+        assert cached_res["agreed_count"] is None
+        assert cached_res["total_samples"] is None
+        assert cached_res["confidence"] == 1.0
+
+    def test_local_consensus_confidence_full_and_partial_and_cached(self):
+        from gateway.server import AskRequest, ask_endpoint
+
+        # 3/3 agreement -> 1.0, preserved on cache hit and API response
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls:
+            mock_local_cls.return_value = MagicMock(
+                side_effect=[
+                    {"text": "17 * 23 = 391"},
+                    {"text": "The answer is 391."},
+                    {"text": r"Therefore \boxed{391}"},
+                ]
+            )
+            res = ask("What is 17 * 23?", verbose=False, log=False)
+            assert res["source"] == "local"
+            assert res["agreed_count"] == 3
+            assert res["total_samples"] == 3
+            assert res["confidence"] == 1.0
+
+            cached_api_resp = ask_endpoint(AskRequest(prompt="what is 17 * 23?"))
+            assert cached_api_resp.source == "local"
+            assert cached_api_resp.agreed_count == 3
+            assert cached_api_resp.total_samples == 3
+            assert cached_api_resp.confidence == 1.0
+
+        # 2/3 grounded agreement (1 ungrounded discarded) -> 2/3
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls:
+            mock_local_cls.return_value = MagicMock(
+                side_effect=[
+                    {"text": "50 + 25 = 75"},
+                    {"text": "The answer is 75."},
+                    {"text": "Assume 1000 and 2000, so 3000."},
+                ]
+            )
+            partial = ask("What is 50 + 25?", verbose=False, log=False)
+            assert partial["source"] == "local"
+            assert partial["agreed_count"] == 2
+            assert partial["total_samples"] == 3
+            assert partial["confidence"] == pytest.approx(2 / 3, abs=1e-4)
+
+    def test_escalated_and_unverified_confidence(self):
+        disagreeing = [
+            {"text": "Option A"},
+            {"text": "Option B"},
+            {"text": "Option C"},
+        ]
+
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local_cls.return_value = MagicMock(side_effect=disagreeing)
+            mock_api_cls.return_value = MagicMock(return_value={"text": "API choice"})
+
+            escalated = ask("Pick a creative name", verbose=False, log=False)
+            assert escalated["source"] == "api"
+            assert escalated["agreed_count"] == 1
+            assert escalated["total_samples"] == 3
+            assert escalated["confidence"] == pytest.approx(1 / 3, abs=1e-4)
+
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local_cls.return_value = MagicMock(side_effect=disagreeing)
+            mock_api_cls.return_value = MagicMock(side_effect=RuntimeError("API down"))
+
+            unverified = ask("Pick another creative name", verbose=False, log=False)
+            assert unverified["source"] == "unverified"
+            assert unverified["agreed_count"] == 1
+            assert unverified["total_samples"] == 3
+            assert unverified["confidence"] == pytest.approx(1 / 3, abs=1e-4)
+
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local_cls.return_value = MagicMock(side_effect=RuntimeError("Local down"))
+            mock_api_cls.return_value = MagicMock(return_value={"text": "Direct API"})
+
+            direct_api = ask("What is the capital of Peru?", verbose=False, log=False)
+            assert direct_api["source"] == "api"
+            assert direct_api["agreed_count"] == 0
+            assert direct_api["total_samples"] == 0
+            assert direct_api["confidence"] == 0.0

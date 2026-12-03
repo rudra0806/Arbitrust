@@ -279,6 +279,9 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
             "answer": cached["answer"],
             "source": cached["source"],
             "samples_agreed": cached["samples_agreed"],
+            "agreed_count": cached["agreed_count"],
+            "total_samples": cached["total_samples"],
+            "confidence": cached["confidence"],
             "cached": True,
         }
 
@@ -298,6 +301,9 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                 answer=calc_answer,
                 source="calculator",
                 samples_agreed=None,
+                agreed_count=None,
+                total_samples=None,
+                confidence=1.0,
                 est_avoided_usd=est_avoided,
             )
             if log:
@@ -309,7 +315,15 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                     api_cost_usd=0.0,
                     est_avoided_usd=est_avoided,
                 )
-            return {"answer": calc_answer, "source": "calculator", "samples_agreed": None, "cached": False}
+            return {
+                "answer": calc_answer,
+                "source": "calculator",
+                "samples_agreed": None,
+                "agreed_count": None,
+                "total_samples": None,
+                "confidence": 1.0,
+                "cached": False,
+            }
 
     local = LocalModelSampled()
     local_responses = []
@@ -335,6 +349,13 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
     candidates = [c for c in candidates if c is not None]
     agree = (not local_failed) and len(candidates) >= 2 and len(set(candidates)) == 1
 
+    candidate_counts: dict[str, int] = {}
+    for cand in candidates:
+        candidate_counts[cand] = candidate_counts.get(cand, 0) + 1
+    total_samples = len(local_responses)
+    agreed_count = max(candidate_counts.values()) if candidate_counts else 0
+    confidence = round(agreed_count / total_samples, 4) if total_samples > 0 else 0.0
+
     if agree:
         latency_s = time.perf_counter() - t0
         if verbose:
@@ -348,6 +369,9 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
             answer=grounded_replies[0],
             source="local",
             samples_agreed=True,
+            agreed_count=agreed_count,
+            total_samples=total_samples,
+            confidence=confidence,
             est_avoided_usd=est_avoided,
         )
         if log:
@@ -359,7 +383,15 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                 api_cost_usd=0.0,
                 est_avoided_usd=est_avoided,
             )
-        return {"answer": grounded_replies[0], "source": "local", "samples_agreed": True, "cached": False}
+        return {
+            "answer": grounded_replies[0],
+            "source": "local",
+            "samples_agreed": True,
+            "agreed_count": agreed_count,
+            "total_samples": total_samples,
+            "confidence": confidence,
+            "cached": False,
+        }
     else:
         if verbose and not local_failed:
             print(f"  [ESCALATE] Samples disagreed or ungrounded, asking the API model...", file=sys.stderr)
@@ -395,7 +427,15 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                         api_cost_usd=0.0,
                         est_avoided_usd=0.0,
                     )
-                return {"answer": majority_reply, "source": "unverified", "samples_agreed": False, "cached": False}
+                return {
+                    "answer": majority_reply,
+                    "source": "unverified",
+                    "samples_agreed": False,
+                    "agreed_count": agreed_count,
+                    "total_samples": total_samples,
+                    "confidence": confidence,
+                    "cached": False,
+                }
 
             if log:
                 log_request(
@@ -406,7 +446,15 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                     api_cost_usd=0.0,
                     est_avoided_usd=0.0,
                 )
-            return {"answer": f"Couldn't reach the API model: {exc}", "source": "error", "samples_agreed": False, "cached": False}
+            return {
+                "answer": f"Couldn't reach the API model: {exc}",
+                "source": "error",
+                "samples_agreed": False,
+                "agreed_count": agreed_count,
+                "total_samples": total_samples,
+                "confidence": 0.0,
+                "cached": False,
+            }
 
         latency_s = time.perf_counter() - t0
         samples_agreed_val = None if (local_failed and not local_responses) else False
@@ -419,6 +467,9 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
             answer=r["text"],
             source="api",
             samples_agreed=samples_agreed_val,
+            agreed_count=agreed_count,
+            total_samples=total_samples,
+            confidence=confidence,
             est_avoided_usd=api_cost_val,
         )
         if log:
@@ -430,7 +481,15 @@ def ask(prompt: str, verbose: bool = True, log: bool = True):
                 api_cost_usd=api_cost_val,
                 est_avoided_usd=0.0,
             )
-        return {"answer": r["text"], "source": "api", "samples_agreed": samples_agreed_val, "cached": False}
+        return {
+            "answer": r["text"],
+            "source": "api",
+            "samples_agreed": samples_agreed_val,
+            "agreed_count": agreed_count,
+            "total_samples": total_samples,
+            "confidence": confidence,
+            "cached": False,
+        }
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
