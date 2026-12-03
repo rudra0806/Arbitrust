@@ -17,3 +17,6 @@ gateway/*.pkl
 .env.example
 *.db
 arbitrust_log.db
+
+build/
+*.egg-info/
