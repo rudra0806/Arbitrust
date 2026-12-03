@@ -392,3 +392,121 @@ def test_api_model_init_failure_falls_back_cleanly(monkeypatch):
     res = ask_mod.ask("What is the capital of France?", verbose=False, log=False)
     assert res["source"] in ("local", "unverified")
     assert "Paris" in res["answer"]
+
+
+class TestExactQuestionCache:
+    def test_cache_hit_skips_local_and_api_for_normalized_question(self):
+        replies = [
+            {"text": "17 * 23 = 391"},
+            {"text": "The answer is 391."},
+            {"text": r"Therefore \boxed{391}"},
+        ]
+
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local = MagicMock(side_effect=replies)
+            mock_local_cls.return_value = mock_local
+            mock_api = MagicMock()
+            mock_api_cls.return_value = mock_api
+
+            first = ask("What is 17 * 23?", verbose=False)
+            assert first["source"] == "local"
+            assert first["cached"] is False
+            assert mock_local.call_count == 3
+
+            second = ask("  what   is 17 * 23? \n", verbose=False)
+            assert second["answer"] == first["answer"]
+            assert second["source"] == "local"
+            assert second["samples_agreed"] is True
+            assert second["cached"] is True
+            assert mock_local.call_count == 3
+            mock_api.assert_not_called()
+
+    def test_cache_hit_for_verified_api_answer(self):
+        disagreeing = [
+            {"text": "Draft A"},
+            {"text": "Draft B"},
+            {"text": "Draft C"},
+        ]
+
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local = MagicMock(side_effect=disagreeing)
+            mock_local_cls.return_value = mock_local
+            mock_api = MagicMock(return_value={"text": "Verified API draft", "est_cost_usd": 0.002})
+            mock_api_cls.return_value = mock_api
+
+            first = ask("Write a haiku about rain", verbose=False)
+            assert first["source"] == "api"
+            assert first["cached"] is False
+            assert mock_api.call_count == 1
+
+            second = ask("write a haiku   about rain", verbose=False)
+            assert second["answer"] == "Verified API draft"
+            assert second["source"] == "api"
+            assert second["cached"] is True
+            assert mock_local.call_count == 3
+            assert mock_api.call_count == 1
+
+    def test_cache_miss_on_different_question_and_unverified_not_cached(self):
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local = MagicMock(
+                side_effect=[
+                    {"text": "One"}, {"text": "Two"}, {"text": "Three"},
+                    {"text": "10 + 1 = 11"}, {"text": "The answer is 11."}, {"text": "11"},
+                    {"text": "Alpha"}, {"text": "Beta"}, {"text": "Gamma"},
+                ]
+            )
+            mock_local_cls.return_value = mock_local
+            mock_api = MagicMock(side_effect=RuntimeError("API down"))
+            mock_api_cls.return_value = mock_api
+
+            # Unverified fallback must NOT be cached
+            unverified = ask("Unverified question", verbose=False, log=False)
+            assert unverified["source"] == "unverified"
+            assert unverified["cached"] is False
+
+            # Different question misses cache
+            miss = ask("What is 10 + 1?", verbose=False, log=False)
+            assert miss["source"] == "local"
+            assert miss["cached"] is False
+
+            # Repeating the unverified question still invokes models (not cached)
+            retry = ask("Unverified question", verbose=False, log=False)
+            assert retry["source"] == "unverified"
+            assert retry["cached"] is False
+            assert mock_local.call_count == 9
+            assert mock_api.call_count == 2
+
+    def test_clear_history_and_reset_endpoint_clear_cache(self):
+        from gateway.request_log import clear_history
+        from gateway.server import reset_history_endpoint
+
+        with patch("gateway.ask.LocalModelSampled") as mock_local_cls, patch("gateway.ask.APIModel") as mock_api_cls:
+            mock_local = MagicMock(side_effect=[
+                {"text": "2 + 2 = 4"}, {"text": "The answer is 4."}, {"text": "4"},
+                {"text": "2 + 2 = 4"}, {"text": "The answer is 4."}, {"text": "4"},
+                {"text": "2 + 2 = 4"}, {"text": "The answer is 4."}, {"text": "4"},
+            ])
+            mock_local_cls.return_value = mock_local
+            mock_api_cls.return_value = MagicMock()
+
+            first = ask("What is 2 + 2?", verbose=False)
+            assert first["cached"] is False
+            assert mock_local.call_count == 3
+
+            hit = ask("What is 2 + 2?", verbose=False)
+            assert hit["cached"] is True
+            assert mock_local.call_count == 3
+
+            deleted = clear_history()
+            assert deleted == 2
+
+            after_clear = ask("What is 2 + 2?", verbose=False)
+            assert after_clear["cached"] is False
+            assert mock_local.call_count == 6
+
+            reset_payload = reset_history_endpoint()
+            assert reset_payload["deleted"] == 1
+
+            after_reset_endpoint = ask("What is 2 + 2?", verbose=False)
+            assert after_reset_endpoint["cached"] is False
+            assert mock_local.call_count == 9

@@ -67,8 +67,15 @@ def _get_connection(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def normalize_prompt(prompt: str) -> str:
+    """Normalize a prompt for exact-question cache lookup."""
+    if not prompt:
+        return ""
+    return " ".join(prompt.split()).strip().lower()
+
+
 def _init_db(conn: sqlite3.Connection) -> None:
-    """Lazily create the requests table if it does not already exist."""
+    """Lazily create the requests and answer_cache tables if they do not already exist."""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS requests (
@@ -81,6 +88,18 @@ def _init_db(conn: sqlite3.Connection) -> None:
             est_avoided_usd REAL NOT NULL,
             prompt_chars INTEGER NOT NULL,
             prompt_text TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS answer_cache (
+            normalized_prompt TEXT PRIMARY KEY,
+            answer TEXT NOT NULL,
+            source TEXT NOT NULL,
+            samples_agreed INTEGER,
+            est_avoided_usd REAL NOT NULL DEFAULT 0.0,
+            created_at TEXT NOT NULL
         )
         """
     )
@@ -256,8 +275,96 @@ def get_history(limit: int = 20, db_path: Path | str | None = None) -> list[dict
         return []
 
 
+def get_cached_answer(prompt: str, db_path: Path | str | None = None) -> dict | None:
+    """Return a cached verified answer for `prompt` (normalized), or None on miss."""
+    global _WARNED
+    norm = normalize_prompt(prompt)
+    if not norm:
+        return None
+    path = Path(db_path) if db_path is not None else get_db_path()
+    if not path.exists():
+        return None
+    try:
+        with _get_connection(path) as conn:
+            _init_db(conn)
+            row = conn.execute(
+                """
+                SELECT answer, source, samples_agreed, est_avoided_usd
+                FROM answer_cache
+                WHERE normalized_prompt = ?
+                """,
+                (norm,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "answer": row["answer"],
+                "source": row["source"],
+                "samples_agreed": bool(row["samples_agreed"]) if row["samples_agreed"] is not None else None,
+                "est_avoided_usd": float(row["est_avoided_usd"] or 0.0),
+            }
+    except Exception as exc:
+        if not _WARNED:
+            sys.stderr.write(f"Warning: Arbitrust cache lookup failed: {exc}\n")
+            _WARNED = True
+        return None
+
+
+def cache_answer(
+    prompt: str,
+    answer: str,
+    source: str,
+    samples_agreed: bool | None = None,
+    est_avoided_usd: float = 0.0,
+    db_path: Path | str | None = None,
+) -> None:
+    """Store a verified answer in the exact-question cache."""
+    global _WARNED
+    norm = normalize_prompt(prompt)
+    if not norm or not answer or source not in ("local", "api", "calculator"):
+        return
+    try:
+        path = Path(db_path) if db_path is not None else get_db_path()
+        with _get_connection(path) as conn:
+            _init_db(conn)
+            agreed_int = None if samples_agreed is None else (1 if samples_agreed else 0)
+            created_at = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO answer_cache (
+                    normalized_prompt, answer, source, samples_agreed, est_avoided_usd, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (norm, answer, source, agreed_int, float(est_avoided_usd or 0.0), created_at),
+            )
+            conn.commit()
+    except Exception as exc:
+        if not _WARNED:
+            sys.stderr.write(f"Warning: Arbitrust cache write failed: {exc}\n")
+            _WARNED = True
+
+
+def clear_cache(db_path: Path | str | None = None) -> int:
+    """Delete all cached exact-question answers and return deleted row count."""
+    global _WARNED
+    path = Path(db_path) if db_path is not None else get_db_path()
+    if not path.exists():
+        return 0
+    try:
+        with _get_connection(path) as conn:
+            _init_db(conn)
+            cur = conn.execute("DELETE FROM answer_cache")
+            conn.commit()
+            return cur.rowcount or 0
+    except Exception as exc:
+        if not _WARNED:
+            sys.stderr.write(f"Warning: Arbitrust cache reset failed: {exc}\n")
+            _WARNED = True
+        return 0
+
+
 def clear_history(db_path: Path | str | None = None) -> int:
-    """Delete all logged requests from the SQLite database and return deleted row count."""
+    """Delete all logged requests and cached answers from SQLite and return deleted request count."""
     path = Path(db_path) if db_path is not None else get_db_path()
     if not path.exists():
         return 0
@@ -265,6 +372,7 @@ def clear_history(db_path: Path | str | None = None) -> int:
         with _get_connection(path) as conn:
             _init_db(conn)
             cur = conn.execute("DELETE FROM requests")
+            conn.execute("DELETE FROM answer_cache")
             conn.commit()
             return cur.rowcount or 0
     except Exception as exc:
