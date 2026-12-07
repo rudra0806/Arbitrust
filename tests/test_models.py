@@ -11,7 +11,14 @@ Tests for LocalModel and APIModel with mocked HTTP responses:
 from unittest.mock import MagicMock, patch
 import pytest
 
-from gateway.models import LocalModel, APIModel
+from gateway.models import (
+    LocalModel,
+    APIModel,
+    resolve_local_model_config,
+    resolve_api_model_config,
+    DEFAULT_LOCAL_MODEL,
+    DEFAULT_API_MODELS,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -317,3 +324,87 @@ def test_api_model_masks_pii_before_groq_call(monkeypatch):
     assert "ghp_abcdefghijklmnopqrstuvwxyz123456" not in captured["prompt"]
     assert "[EMAIL]" in captured["prompt"]
     assert "[KEY]" in captured["prompt"]
+
+
+class TestSwappableModelConfig:
+    def test_local_model_defaults_when_env_unset_or_empty(self, monkeypatch):
+        monkeypatch.delenv("LOCAL_MODEL", raising=False)
+        monkeypatch.delenv("LOCAL_MODEL_SIZE", raising=False)
+        monkeypatch.delenv("LOCAL_NUM_PREDICT", raising=False)
+        monkeypatch.delenv("LOCAL_NUM_CTX", raising=False)
+        monkeypatch.delenv("OLLAMA_URL", raising=False)
+
+        cfg = resolve_local_model_config()
+        assert cfg["model"] == DEFAULT_LOCAL_MODEL
+        assert cfg["num_predict"] == 512
+        assert cfg["num_ctx"] == 2048
+        assert cfg["ollama_url"] == "http://localhost:11434/api/chat"
+
+        monkeypatch.setenv("LOCAL_MODEL", "")
+        local = LocalModel()
+        assert local.model == "qwen2.5:1.5b"
+
+    def test_local_model_name_and_size_swapping(self, monkeypatch):
+        from gateway.ask import LocalModelSampled
+
+        monkeypatch.setenv("LOCAL_MODEL", "llama3.2")
+        monkeypatch.setenv("LOCAL_MODEL_SIZE", "3b")
+        monkeypatch.setenv("LOCAL_NUM_PREDICT", "256")
+        monkeypatch.setenv("LOCAL_NUM_CTX", "4096")
+
+        local = LocalModel()
+        assert local.model == "llama3.2:3b"
+        assert local.num_predict == 256
+        assert local.NUM_CTX == 4096
+
+        sampled = LocalModelSampled()
+        assert sampled.model == "llama3.2:3b"
+        assert sampled.num_predict == 256
+        assert sampled.NUM_CTX == 4096
+
+        # Size alone swaps tag on default model
+        monkeypatch.delenv("LOCAL_MODEL", raising=False)
+        monkeypatch.setenv("LOCAL_MODEL_SIZE", "7b")
+        assert resolve_local_model_config()["model"] == "qwen2.5:7b"
+
+        # Explicit constructor model overrides env size/model
+        explicit = LocalModel(model="mistral:7b", num_predict=128)
+        assert explicit.model == "mistral:7b"
+        assert explicit.num_predict == 128
+
+    def test_api_model_provider_and_model_defaults_and_swapping(self, monkeypatch):
+        monkeypatch.delenv("PROVIDER", raising=False)
+        monkeypatch.delenv("API_PROVIDER", raising=False)
+        monkeypatch.delenv("API_MODEL", raising=False)
+        monkeypatch.delenv("GEMINI_MODEL", raising=False)
+        monkeypatch.delenv("GROQ_MODEL", raising=False)
+
+        # Gemini default when API_MODEL is unset
+        gemini = APIModel()
+        assert gemini.provider == "gemini"
+        assert gemini.model == DEFAULT_API_MODELS["gemini"]
+
+        # Swap to groq via API_PROVIDER with GROQ_MODEL & GROQ_API_KEY fallback
+        monkeypatch.delenv("API_KEY", raising=False)
+        monkeypatch.setenv("API_PROVIDER", "groq")
+        monkeypatch.setenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        monkeypatch.setenv("GROQ_API_KEY", "groq-test-key")
+        groq = APIModel()
+        assert groq.provider == "groq"
+        assert groq.model == "llama-3.3-70b-versatile"
+
+        # Default model for groq when GROQ_MODEL is also unset
+        monkeypatch.delenv("GROQ_MODEL", raising=False)
+        assert resolve_api_model_config()["model"] == DEFAULT_API_MODELS["groq"]
+
+        # Constructor override wins over env
+        override = APIModel(provider="gemini", model="gemini-2.0-flash", api_key="direct-key")
+        assert override.provider == "gemini"
+        assert override.model == "gemini-2.0-flash"
+
+        # Invalid provider / missing API key raise ValueError
+        with pytest.raises(ValueError, match="Unsupported PROVIDER"):
+            APIModel(provider="openai", api_key="k")
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        with pytest.raises(ValueError, match="API_KEY must be set"):
+            APIModel()

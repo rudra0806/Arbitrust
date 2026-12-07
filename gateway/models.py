@@ -117,6 +117,139 @@ def _post_with_retry(url: str, headers: dict, payload: dict,
 
 
 # ---------------------------------------------------------------------------
+# Swappable model configuration helpers
+# ---------------------------------------------------------------------------
+
+DEFAULT_LOCAL_MODEL = "qwen2.5:1.5b"
+DEFAULT_LOCAL_NUM_PREDICT = 512
+DEFAULT_LOCAL_NUM_CTX = 2048
+DEFAULT_OLLAMA_URL = "http://localhost:11434/api/chat"
+
+DEFAULT_API_PROVIDER = "gemini"
+DEFAULT_API_MODELS = {
+    "gemini": "gemini-1.5-flash",
+    "groq": "llama3-8b-8192",
+}
+DEFAULT_API_MAX_OUTPUT_TOKENS = 2048
+
+
+def resolve_local_model_config(
+    model: str | None = None,
+    size: str | None = None,
+    num_predict: int | None = None,
+    num_ctx: int | None = None,
+    ollama_url: str | None = None,
+) -> dict:
+    """Resolve local Ollama model name/size and runtime options from args or env."""
+    if model is not None:
+        raw_model = model.strip()
+        raw_size = size.strip() if size is not None else ""
+    else:
+        raw_model = os.getenv("LOCAL_MODEL", "").strip()
+        raw_size = (size if size is not None else os.getenv("LOCAL_MODEL_SIZE", "")).strip()
+
+    if not raw_model:
+        resolved_model = f"qwen2.5:{raw_size}" if raw_size else DEFAULT_LOCAL_MODEL
+    elif raw_size:
+        base = raw_model.split(":", 1)[0]
+        resolved_model = f"{base}:{raw_size}"
+    else:
+        resolved_model = raw_model
+
+    resolved_num_predict = (
+        int(num_predict)
+        if num_predict is not None
+        else int((os.getenv("LOCAL_NUM_PREDICT") or "").strip() or DEFAULT_LOCAL_NUM_PREDICT)
+    )
+    resolved_num_ctx = (
+        int(num_ctx)
+        if num_ctx is not None
+        else int((os.getenv("LOCAL_NUM_CTX") or "").strip() or DEFAULT_LOCAL_NUM_CTX)
+    )
+    resolved_url = (
+        ollama_url
+        if ollama_url is not None
+        else (os.getenv("OLLAMA_URL") or os.getenv("LOCAL_OLLAMA_URL") or "")
+    ).strip() or DEFAULT_OLLAMA_URL
+
+    return {
+        "model": resolved_model,
+        "num_predict": resolved_num_predict,
+        "num_ctx": resolved_num_ctx,
+        "ollama_url": resolved_url,
+    }
+
+
+def resolve_api_model_config(
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    max_output_tokens: int | None = None,
+    cost_per_m_in: float | None = None,
+    cost_per_m_out: float | None = None,
+) -> dict:
+    """Resolve cloud API provider, model, key, and token/cost settings from args or env."""
+    raw_provider = (
+        provider
+        if provider is not None
+        else (os.getenv("PROVIDER") or os.getenv("API_PROVIDER") or "")
+    ).strip().lower() or DEFAULT_API_PROVIDER
+
+    if raw_provider not in DEFAULT_API_MODELS:
+        raise ValueError(f"Unsupported PROVIDER '{raw_provider}'. Use gemini or groq.")
+
+    provider_model_env = f"{raw_provider.upper()}_MODEL"
+    if model is not None:
+        resolved_model = model.strip()
+    else:
+        resolved_model = (
+            os.getenv("API_MODEL", "").strip()
+            or os.getenv(provider_model_env, "").strip()
+            or DEFAULT_API_MODELS[raw_provider]
+        )
+    if not resolved_model:
+        resolved_model = DEFAULT_API_MODELS[raw_provider]
+
+    provider_key_env = f"{raw_provider.upper()}_API_KEY"
+    if api_key is not None:
+        resolved_key = api_key.strip()
+    else:
+        resolved_key = (
+            os.getenv("API_KEY", "").strip()
+            or os.getenv(provider_key_env, "").strip()
+        )
+    if not resolved_key:
+        raise ValueError("API_KEY must be set in .env")
+
+    resolved_max_tokens = (
+        int(max_output_tokens)
+        if max_output_tokens is not None
+        else int((os.getenv("API_MAX_OUTPUT_TOKENS") or "").strip() or DEFAULT_API_MAX_OUTPUT_TOKENS)
+    )
+
+    default_in, default_out = _DEFAULT_COSTS.get(raw_provider, (0.0, 0.0))
+    resolved_cost_in = (
+        float(cost_per_m_in)
+        if cost_per_m_in is not None
+        else float((os.getenv("COST_PER_M_IN") or "").strip() or default_in)
+    )
+    resolved_cost_out = (
+        float(cost_per_m_out)
+        if cost_per_m_out is not None
+        else float((os.getenv("COST_PER_M_OUT") or "").strip() or default_out)
+    )
+
+    return {
+        "provider": raw_provider,
+        "model": resolved_model,
+        "api_key": resolved_key,
+        "max_output_tokens": resolved_max_tokens,
+        "cost_per_m_in": resolved_cost_in,
+        "cost_per_m_out": resolved_cost_out,
+    }
+
+
+# ---------------------------------------------------------------------------
 # LocalModel – Ollama
 # ---------------------------------------------------------------------------
 
@@ -124,21 +257,42 @@ class LocalModel:
     """
     Calls the Ollama /api/chat endpoint in non-streaming mode.
 
-    Config (via .env):
-        LOCAL_MODEL        – Ollama model tag, e.g. qwen2.5:1.5b (default)
+    Config (via .env or constructor args):
+        LOCAL_MODEL        – Ollama model tag or base name, e.g. qwen2.5:1.5b (default)
+        LOCAL_MODEL_SIZE   – optional size tag override (e.g. 3b, 7b)
         LOCAL_NUM_PREDICT  – max tokens to generate (default 512)
+        LOCAL_NUM_CTX      – context window size (default 2048)
+        OLLAMA_URL         – Ollama chat endpoint (default http://localhost:11434/api/chat)
 
     Returns a dict with text, latency_s, tokens_in, tokens_out, truncated.
     """
 
-    OLLAMA_URL = "http://localhost:11434/api/chat"
+    OLLAMA_URL = DEFAULT_OLLAMA_URL
     TIMEOUT = 120          # CPU inference can be slow
-    NUM_PREDICT = 512      # default max tokens to generate (keeps answers short)
-    NUM_CTX = 2048         # context window
+    NUM_PREDICT = DEFAULT_LOCAL_NUM_PREDICT
+    NUM_CTX = DEFAULT_LOCAL_NUM_CTX
 
-    def __init__(self):
-        self.model = os.getenv("LOCAL_MODEL", "qwen2.5:1.5b")
-        self.num_predict = int(os.getenv("LOCAL_NUM_PREDICT", 512))
+    def __init__(
+        self,
+        model: str | None = None,
+        size: str | None = None,
+        num_predict: int | None = None,
+        num_ctx: int | None = None,
+        ollama_url: str | None = None,
+    ):
+        cfg = resolve_local_model_config(
+            model=model,
+            size=size,
+            num_predict=num_predict,
+            num_ctx=num_ctx,
+            ollama_url=ollama_url,
+        )
+        self.model = cfg["model"]
+        self.num_predict = cfg["num_predict"]
+        self.num_ctx = cfg["num_ctx"]
+        self.NUM_CTX = cfg["num_ctx"]
+        self.ollama_url = cfg["ollama_url"]
+        self.OLLAMA_URL = cfg["ollama_url"]
 
     def __call__(self, prompt: str) -> dict:
         payload = {
@@ -215,13 +369,14 @@ class APIModel:
     """
     Calls a hosted LLM API (Gemini or Groq) using plain HTTP requests.
 
-    Config (via .env):
-        PROVIDER               – "gemini" | "groq"
-        API_MODEL              – model name, e.g. "gemini-1.5-flash" or "llama3-8b-8192"
-        API_KEY                – provider API key  (never logged)
-        API_MAX_OUTPUT_TOKENS  – optional, max output tokens (default 2048)
-        COST_PER_M_IN          – optional, USD per million input tokens
-        COST_PER_M_OUT         – optional, USD per million output tokens
+    Config (via .env or constructor args):
+        PROVIDER / API_PROVIDER – "gemini" (default) | "groq"
+        API_MODEL               – model name (defaults per provider if unset)
+        GEMINI_MODEL/GROQ_MODEL – optional provider-specific model override
+        API_KEY                 – provider API key (or GEMINI_API_KEY / GROQ_API_KEY)
+        API_MAX_OUTPUT_TOKENS   – optional, max output tokens (default 2048)
+        COST_PER_M_IN           – optional, USD per million input tokens
+        COST_PER_M_OUT          – optional, USD per million output tokens
 
     Returns a dict with text, latency_s, tokens_in, tokens_out, est_cost_usd, truncated.
     """
@@ -229,25 +384,32 @@ class APIModel:
     TIMEOUT = 20
     MAX_RETRIES = 2
     NUM_CTX = 2048
-    MAX_OUTPUT_TOKENS = 2048
+    MAX_OUTPUT_TOKENS = DEFAULT_API_MAX_OUTPUT_TOKENS
 
-    def __init__(self):
-        self.provider = os.getenv("PROVIDER", "gemini").lower()
-        self.model = os.getenv("API_MODEL", "")
+    def __init__(
+        self,
+        provider: str | None = None,
+        model: str | None = None,
+        api_key: str | None = None,
+        max_output_tokens: int | None = None,
+        cost_per_m_in: float | None = None,
+        cost_per_m_out: float | None = None,
+    ):
+        cfg = resolve_api_model_config(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            max_output_tokens=max_output_tokens,
+            cost_per_m_in=cost_per_m_in,
+            cost_per_m_out=cost_per_m_out,
+        )
+        self.provider = cfg["provider"]
+        self.model = cfg["model"]
         # Key is loaded but intentionally never printed/logged
-        self._api_key = os.getenv("API_KEY", "")
-        self.max_output_tokens = int(os.getenv("API_MAX_OUTPUT_TOKENS", self.MAX_OUTPUT_TOKENS))
-
-        default_in, default_out = _DEFAULT_COSTS.get(self.provider, (0.0, 0.0))
-        self.cost_per_m_in = float(os.getenv("COST_PER_M_IN", default_in))
-        self.cost_per_m_out = float(os.getenv("COST_PER_M_OUT", default_out))
-
-        if not self.model:
-            raise ValueError("API_MODEL must be set in .env")
-        if not self._api_key:
-            raise ValueError("API_KEY must be set in .env")
-        if self.provider not in ("gemini", "groq"):
-            raise ValueError(f"Unsupported PROVIDER '{self.provider}'. Use gemini or groq.")
+        self._api_key = cfg["api_key"]
+        self.max_output_tokens = cfg["max_output_tokens"]
+        self.cost_per_m_in = cfg["cost_per_m_in"]
+        self.cost_per_m_out = cfg["cost_per_m_out"]
 
     # --- provider-specific helpers ----------------------------------------
 
