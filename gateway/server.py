@@ -3,6 +3,7 @@ FastAPI wrapper around the verifier logic in ask.py. Exposes POST /ask
 so the GUI (or any other tool) can call the router over HTTP.
 """
 import sys
+import time
 import uuid
 from io import BytesIO
 from importlib import resources
@@ -12,7 +13,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from docx import Document
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
@@ -109,6 +110,101 @@ class AskResponse(BaseModel):
 def ask_endpoint(req: AskRequest):
     result = ask(req.prompt, verbose=False)
     return AskResponse(**result)
+
+
+class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    role: str
+    content: str | list | None = ""
+
+
+class ChatCompletionsRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    messages: list[ChatMessage]
+    model: str | None = "arbitrust"
+    temperature: float | None = None
+
+
+class ChatCompletionChoiceMessage(BaseModel):
+    role: str = "assistant"
+    content: str
+
+
+class ChatCompletionChoice(BaseModel):
+    index: int = 0
+    message: ChatCompletionChoiceMessage
+    finish_reason: str = "stop"
+
+
+class ArbitrustMetadata(BaseModel):
+    source: str
+    confidence: float | None = None
+    agreed_count: int | None = None
+    total_samples: int | None = None
+    cached: bool = False
+
+
+class ChatCompletionsResponse(BaseModel):
+    id: str
+    object: str = "chat.completion"
+    created: int
+    model: str
+    choices: list[ChatCompletionChoice]
+    arbitrust: ArbitrustMetadata
+
+
+def _extract_message_text(content: str | list | None) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and item.get("type", "text") == "text":
+                text = item.get("text")
+                if isinstance(text, str) and text.strip():
+                    parts.append(text.strip())
+        return "\n".join(parts).strip()
+    return ""
+
+
+def _extract_user_prompt(messages: list[ChatMessage]) -> str:
+    if not messages:
+        raise HTTPException(status_code=400, detail="messages must be a non-empty list")
+    for msg in reversed(messages):
+        if msg.role.strip().lower() == "user":
+            text = _extract_message_text(msg.content)
+            if text:
+                return text
+    raise HTTPException(status_code=400, detail="messages must contain a non-empty user message")
+
+
+@app.post("/v1/chat/completions", response_model=ChatCompletionsResponse)
+def chat_completions_endpoint(req: ChatCompletionsRequest):
+    prompt = _extract_user_prompt(req.messages)
+    result = ask(prompt, verbose=False)
+    return ChatCompletionsResponse(
+        id=f"chatcmpl-{uuid.uuid4().hex[:24]}",
+        object="chat.completion",
+        created=int(time.time()),
+        model=(req.model or "").strip() or "arbitrust",
+        choices=[
+            ChatCompletionChoice(
+                index=0,
+                message=ChatCompletionChoiceMessage(
+                    role="assistant",
+                    content=result["answer"],
+                ),
+                finish_reason="stop",
+            )
+        ],
+        arbitrust=ArbitrustMetadata(
+            source=result["source"],
+            confidence=result.get("confidence"),
+            agreed_count=result.get("agreed_count"),
+            total_samples=result.get("total_samples"),
+            cached=bool(result.get("cached", False)),
+        ),
+    )
 
 
 class DownloadRequest(BaseModel):
