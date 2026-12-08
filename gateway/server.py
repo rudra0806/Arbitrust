@@ -2,6 +2,7 @@
 FastAPI wrapper around the verifier logic in ask.py. Exposes POST /ask
 so the GUI (or any other tool) can call the router over HTTP.
 """
+import json
 import sys
 import time
 import uuid
@@ -15,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from docx import Document
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from gateway.ask import ask
@@ -64,6 +65,7 @@ def _resolve_gui_asset(filename: str) -> Path:
 ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:8000",
+    "https://xsukax.github.io",
 ]
 
 BOOT_ID = uuid.uuid4().hex
@@ -79,7 +81,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
@@ -123,6 +125,7 @@ class ChatCompletionsRequest(BaseModel):
     messages: list[ChatMessage]
     model: str | None = "arbitrust"
     temperature: float | None = None
+    stream: bool = False
 
 
 class ChatCompletionChoiceMessage(BaseModel):
@@ -182,11 +185,44 @@ def _extract_user_prompt(messages: list[ChatMessage]) -> str:
 def chat_completions_endpoint(req: ChatCompletionsRequest):
     prompt = _extract_user_prompt(req.messages)
     result = ask(prompt, verbose=False)
+    model_name = (req.model or "").strip() or "arbitrust"
+
+    if req.stream:
+                completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+                created_ts = int(time.time())
+    
+                def _event_stream():
+                    chunk = {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created_ts,
+                        "model": model_name,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"role": "assistant", "content": result["answer"]},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "arbitrust": {
+                            "source": result["source"],
+                            "confidence": result.get("confidence"),
+                            "agreed_count": result.get("agreed_count"),
+                            "total_samples": result.get("total_samples"),
+                            "cached": bool(result.get("cached", False)),
+                        },
+                    }
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                    yield "data: [DONE]\n\n"
+    
+                return StreamingResponse(_event_stream(), media_type="text/event-stream")
+
     return ChatCompletionsResponse(
         id=f"chatcmpl-{uuid.uuid4().hex[:24]}",
         object="chat.completion",
         created=int(time.time()),
         model=(req.model or "").strip() or "arbitrust",
+    
         choices=[
             ChatCompletionChoice(
                 index=0,
