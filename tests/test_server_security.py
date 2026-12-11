@@ -59,3 +59,37 @@ def test_post_history_reset_endpoint(tmp_path, monkeypatch):
     assert payload["deleted"] == 1
     assert payload["history"] == []
     assert payload["stats"]["total_requests"] == 0
+
+
+def test_admin_token_auth_check(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    import gateway.server as srv
+
+    # Protected routes must all register _require_admin_token
+    protected_paths = {"/stats", "/history", "/history/reset"}
+    found_deps = {}
+    for route in srv.app.routes:
+        path = getattr(route, "path", None)
+        if path in protected_paths:
+            found_deps[path] = [d.call for d in route.dependant.dependencies]
+    assert set(found_deps.keys()) == protected_paths
+    for path, calls in found_deps.items():
+        assert srv._require_admin_token in calls, f"{path} missing _require_admin_token"
+
+    # When ARBITRUST_ADMIN_TOKEN is unset, access is allowed without header
+    monkeypatch.delenv("ARBITRUST_ADMIN_TOKEN", raising=False)
+    srv._require_admin_token(x_arbitrust_key=None)
+
+    # When ARBITRUST_ADMIN_TOKEN is set: missing -> 401, invalid -> 403, valid -> allowed
+    monkeypatch.setenv("ARBITRUST_ADMIN_TOKEN", "super-secret-token")
+
+    with pytest.raises(HTTPException) as exc_missing:
+        srv._require_admin_token(x_arbitrust_key=None)
+    assert exc_missing.value.status_code == 401
+
+    with pytest.raises(HTTPException) as exc_invalid:
+        srv._require_admin_token(x_arbitrust_key="wrong-token")
+    assert exc_invalid.value.status_code == 403
+
+    srv._require_admin_token(x_arbitrust_key="super-secret-token")

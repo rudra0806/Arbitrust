@@ -2,7 +2,9 @@
 FastAPI wrapper around the verifier logic in ask.py. Exposes POST /ask
 so the GUI (or any other tool) can call the router over HTTP.
 """
+import hmac
 import json
+import os
 import sys
 import time
 import uuid
@@ -14,7 +16,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from docx import Document
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
@@ -65,7 +67,6 @@ def _resolve_gui_asset(filename: str) -> Path:
 ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:8000",
-    "https://xsukax.github.io",
 ]
 
 BOOT_ID = uuid.uuid4().hex
@@ -282,18 +283,31 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/stats")
+def _require_admin_token(
+    x_arbitrust_key: str | None = Header(default=None, alias="X-Arbitrust-Key"),
+) -> None:
+    """Enforce X-Arbitrust-Key against ARBITRUST_ADMIN_TOKEN when configured."""
+    expected = os.getenv("ARBITRUST_ADMIN_TOKEN", "").strip()
+    if not expected:
+        return
+    if x_arbitrust_key is None or x_arbitrust_key == "":
+        raise HTTPException(status_code=401, detail="Missing X-Arbitrust-Key header")
+    if not hmac.compare_digest(x_arbitrust_key, expected):
+        raise HTTPException(status_code=403, detail="Invalid X-Arbitrust-Key header")
+
+
+@app.get("/stats", dependencies=[Depends(_require_admin_token)])
 def stats(days: int | None = None):
     return get_stats(days=days)
 
 
-@app.get("/history")
+@app.get("/history", dependencies=[Depends(_require_admin_token)])
 def history(limit: int = 20):
     limit = min(max(1, limit), 100)
     return get_history(limit=limit)
 
 
-@app.post("/history/reset")
+@app.post("/history/reset", dependencies=[Depends(_require_admin_token)])
 def reset_history_endpoint():
     deleted = clear_history()
     return {"deleted": deleted, "stats": get_stats(), "history": []}
